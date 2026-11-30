@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Text.RegularExpressions;
 using ClosedXML.Excel;
 using Dapper;
 using Microsoft.Data.SqlClient;
@@ -409,13 +410,12 @@ public class ExportBillOverdueService
         rows.Where(r => r.OverdueDays > 0 && r.PendingAmount > 0).ToList();
 
     /// <summary>
-    /// Portal overdue grid only: hide intercompany factory/ledger pairs.
-    /// ERP FrmReceivable does not apply this filter — aging keeps IC for parity.
+    /// Portal overdue/aging: hide intercompany factory/ledger pairs and ERD Customers.
     /// </summary>
     private static List<ExportBillOverdueItemDto> ExcludeIntercompany(
         List<ExportBillOverdueItemDto> rows,
         IcExclusion ic) =>
-        rows.Where(r => !IsIntercompanyRow(r, ic)).ToList();
+        rows.Where(r => !IsIntercompanyRow(r, ic) && !IsErdCustomerRow(r)).ToList();
 
     private static DateTime ResolveDateFrom(DateTime? dateFrom, DateTime asOfDate)
     {
@@ -690,7 +690,7 @@ public class ExportBillOverdueService
         $"export-bill-overdue-v30-merge|{asOfDate:yyyy-MM-dd}|{string.Join("|", groups)}";
 
     private static string AgingReportCacheKey(string universeKey, string companyLabel, DateTime fromDate) =>
-        $"{universeKey}|aging-noic-bifurcate-v2|{companyLabel}|{fromDate:yyyy-MM-dd}";
+        $"{universeKey}|aging-noic-noerd-v3|{companyLabel}|{fromDate:yyyy-MM-dd}";
 
     /// <summary>
     /// One or more ledger groups (Debtors-Domestic|Debtors-Overseas). Separators: | or ; .
@@ -724,15 +724,15 @@ public class ExportBillOverdueService
             _cache.Remove(key);
             _cache.Remove(AgingReportCacheKey(key, companyLabel, fromDate));
             _cache.Remove(AgingReportCacheKey(key, "All Companies", fromDate));
-            _cache.Remove($"{key}|{companyLabel}|xlsx-v16|{fromDate:yyyy-MM-dd}");
-            _cache.Remove($"{key}|All Companies|xlsx-v16|{fromDate:yyyy-MM-dd}");
+            _cache.Remove($"{key}|{companyLabel}|xlsx-v17|{fromDate:yyyy-MM-dd}");
+            _cache.Remove($"{key}|All Companies|xlsx-v17|{fromDate:yyyy-MM-dd}");
             _cache.Remove($"{key}|co|{companyLabel}");
         }
 
         var mergeKey = MergedUniverseCacheKey(asOfDate, groups);
         _cache.Remove(mergeKey);
         _cache.Remove(AgingReportCacheKey(mergeKey, companyLabel, fromDate));
-        _cache.Remove($"{mergeKey}|{companyLabel}|xlsx-v16|{fromDate:yyyy-MM-dd}");
+        _cache.Remove($"{mergeKey}|{companyLabel}|xlsx-v17|{fromDate:yyyy-MM-dd}");
     }
 
     public async Task<byte[]> BuildExportAsync(
@@ -748,7 +748,7 @@ public class ExportBillOverdueService
         var asOfDate = asOf.Date;
         var fromDate = ResolveDateFrom(dateFrom, asOfDate);
         var mergeKey = MergedUniverseCacheKey(asOfDate, selectedGroups);
-        var excelKey = $"{mergeKey}|{companyLabel}|xlsx-v16|{fromDate:yyyy-MM-dd}";
+        var excelKey = $"{mergeKey}|{companyLabel}|xlsx-v17|{fromDate:yyyy-MM-dd}";
         if (_cache.TryGetValue(excelKey, out byte[]? cachedExcel) && cachedExcel is { Length: > 0 })
             return cachedExcel;
 
@@ -1780,6 +1780,24 @@ INNER JOIN LedgerMaster l WITH (NOLOCK) ON icl.LedgerId = l.srno",
     private static bool IsIntercompanyRow(ExportBillOverdueItemDto row, IcExclusion ic) =>
         ic.PairKeys.Contains(IcKey(row.CompanyName, row.LedgerName)) ||
         ic.FactoryNames.Contains(row.LedgerName);
+
+    /// <summary>
+    /// Exchange-rate difference holding ledger(s), e.g. "ERD - Customers" — not a real party.
+    /// </summary>
+    private static bool IsErdCustomerRow(ExportBillOverdueItemDto row)
+    {
+        foreach (var raw in new[] { row.CustomerName, row.LedgerName })
+        {
+            var s = (raw ?? "").Trim();
+            if (s.Length == 0) continue;
+            if (Regex.IsMatch(s, @"^\s*ERD(\s*[-–]?\s*Customers?)?\s*$", RegexOptions.IgnoreCase))
+                return true;
+            if (s.Contains("ERD", StringComparison.OrdinalIgnoreCase) &&
+                s.Contains("Customer", StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
 
     private sealed class IcExclusion
     {
