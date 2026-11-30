@@ -35,9 +35,7 @@ import { Label } from "@/components/ui/label";
 import {
   Select,
   SelectContent,
-  SelectGroup,
   SelectItem,
-  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
@@ -191,8 +189,9 @@ function PaginationBar({
 function ExportBillOverduePage() {
   const queryClient = useQueryClient();
   const [companyValues, setCompanyValues] = useState<string[]>([]);
-  const [groupName, setGroupName] = useState(DEFAULT_EXPORT_GROUP);
+  const [groupValues, setGroupValues] = useState<string[]>([DEFAULT_EXPORT_GROUP]);
   const company = companyValues.length === 0 ? "All Companies" : companyValues.join(",");
+  const groupName = groupValues.length === 0 ? DEFAULT_EXPORT_GROUP : groupValues.join("|");
   const [dateFromInput, setDateFromInput] = useState(() => financialYearStartIso(todayIso()));
   const [dateFrom, setDateFrom] = useState(() => financialYearStartIso(todayIso()));
   const [asOfInput, setAsOfInput] = useState(todayIso);
@@ -242,16 +241,8 @@ function ExportBillOverduePage() {
     () => (groupList?.length ? groupList : [DEFAULT_EXPORT_GROUP]),
     [groupList],
   );
-  const debtorGroups = useMemo(
-    () => groups.filter((g) => /debtor/i.test(g)),
-    [groups],
-  );
-  const creditorGroups = useMemo(
-    () => groups.filter((g) => /creditor/i.test(g)),
-    [groups],
-  );
-  const otherGroups = useMemo(
-    () => groups.filter((g) => !/debtor|creditor/i.test(g)),
+  const ledgerGroupOptions = useMemo(
+    () => groups.map((g) => ({ value: g, label: g })),
     [groups],
   );
   const companyLabel = useMemo(() => {
@@ -278,13 +269,19 @@ function ExportBillOverduePage() {
 
   useEffect(() => {
     if (!groupList?.length) return;
-    if (groupList.some((g) => g.toLowerCase() === groupName.toLowerCase())) return;
-    const preferred =
-      groupList.find((g) => g.toLowerCase() === DEFAULT_EXPORT_GROUP.toLowerCase()) ||
-      groupList[0];
-    setGroupName(preferred);
+    const allowed = new Set(groupList.map((g) => g.toLowerCase()));
+    const next = groupValues.filter((g) => allowed.has(g.toLowerCase()));
+    if (next.length === groupValues.length && next.length > 0) return;
+    if (next.length > 0) {
+      setGroupValues(next);
+    } else {
+      const preferred =
+        groupList.find((g) => g.toLowerCase() === DEFAULT_EXPORT_GROUP.toLowerCase()) ||
+        groupList[0];
+      setGroupValues([preferred]);
+    }
     setPage(1);
-  }, [groupList, groupName]);
+  }, [groupList, groupValues]);
 
   // Debounce From / To so calendar changes don't spam ERP.
   useEffect(() => {
@@ -558,51 +555,23 @@ function ExportBillOverduePage() {
             </p>
           </div>
           <div className="min-w-0 space-y-1">
-            <Label htmlFor="export-group" className="text-xs">Group Name</Label>
-            <Select
-              value={groupName}
-              disabled={groupsLoading}
-              onValueChange={(v) => {
-                setGroupName(v);
+            <Label className="text-xs">Group Name</Label>
+            <MultiSelect
+              options={ledgerGroupOptions}
+              values={groupValues}
+              onChange={(next) => {
+                setGroupValues(next.length > 0 ? next : [DEFAULT_EXPORT_GROUP]);
                 setPage(1);
               }}
-            >
-              <SelectTrigger id="export-group" className="h-9 w-full bg-background text-sm">
-                <SelectValue placeholder={groupsLoading ? "Loading…" : "Select debtor / creditor group"} />
-              </SelectTrigger>
-              <SelectContent className="max-h-[50vh]">
-                {debtorGroups.length > 0 ? (
-                  <SelectGroup>
-                    <SelectLabel>Debtors</SelectLabel>
-                    {debtorGroups.map((g, index) => (
-                      <SelectItem key={`d-${index}-${g}`} value={g} className="text-sm">
-                        {g}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                ) : null}
-                {creditorGroups.length > 0 ? (
-                  <SelectGroup>
-                    <SelectLabel>Creditors</SelectLabel>
-                    {creditorGroups.map((g, index) => (
-                      <SelectItem key={`c-${index}-${g}`} value={g} className="text-sm">
-                        {g}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                ) : null}
-                {otherGroups.length > 0 ? (
-                  <SelectGroup>
-                    <SelectLabel>Other</SelectLabel>
-                    {otherGroups.map((g, index) => (
-                      <SelectItem key={`o-${index}-${g}`} value={g} className="text-sm">
-                        {g}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                ) : null}
-              </SelectContent>
-            </Select>
+              placeholder={groupsLoading ? "Loading…" : "Select debtor / creditor groups"}
+              disabled={groupsLoading}
+              searchPlaceholder="Search Domestic, Overseas, Services…"
+              selectAllLabel="All ledger groups"
+              emptyText="No ledger groups loaded"
+            />
+            <p className="text-[10px] text-muted-foreground">
+              Select multiple (e.g. Domestic + Overseas) to view them together.
+            </p>
           </div>
           <div className="min-w-0 space-y-1">
             <Label htmlFor="export-from" className="text-xs">From date</Label>

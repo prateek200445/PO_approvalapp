@@ -196,9 +196,8 @@ public class ExportBillOverdueService
         DateTime? dateFrom = null,
         string? search = null)
     {
-        var selectedGroup = string.IsNullOrWhiteSpace(groupName) ? DefaultGroupName : groupName.Trim();
-        if (!IsPartyOutstandingGroup(selectedGroup))
-            selectedGroup = DefaultGroupName;
+        var selectedGroups = ParseSelectedGroups(groupName);
+        var groupLabel = FormatGroupLabel(selectedGroups);
         page = Math.Max(1, page);
         pageSize = Math.Clamp(pageSize, 1, MaxPageSize);
         var offset = (page - 1) * pageSize;
@@ -206,18 +205,11 @@ public class ExportBillOverdueService
         var companyLabel = string.IsNullOrWhiteSpace(company) ? "All Companies" : company.Trim();
         var asOfDate = asOf.Date;
         var fromDate = ResolveDateFrom(dateFrom, asOfDate);
-        var universeKey = UniverseCacheKey(asOfDate, selectedGroup);
 
         if (refresh)
-        {
-            _cache.Remove(universeKey);
-            _cache.Remove(AgingReportCacheKey(universeKey, companyLabel, fromDate));
-            _cache.Remove(AgingReportCacheKey(universeKey, "All Companies", fromDate));
-            _cache.Remove($"{universeKey}|{companyLabel}|xlsx-v14|{fromDate:yyyy-MM-dd}");
-            _cache.Remove($"{universeKey}|All Companies|xlsx-v14|{fromDate:yyyy-MM-dd}");
-        }
+            InvalidateGroupCaches(asOfDate, selectedGroups, companyLabel, fromDate);
 
-        var universe = await GetOrLoadRowsAsync(universeKey, asOfDate, selectedGroup, companyLabel);
+        var universe = await GetOrLoadMergedRowsAsync(asOfDate, selectedGroups, companyLabel);
         var ic = await GetIntercompanyExclusionAsync();
         var rows = OverdueOnly(ExcludeIntercompany(universe, ic))
             .Where(r => MatchesSearch(r, search))
@@ -231,7 +223,7 @@ public class ExportBillOverdueService
             Company = companyLabel,
             DateFrom = fromDate.ToString("yyyy-MM-dd"),
             AsOf = asOfDate.ToString("yyyy-MM-dd"),
-            GroupName = selectedGroup,
+            GroupName = groupLabel,
             Source = "ERP FrmReceivable BindGrid (dueamount); overdue grid excludes IC",
             Page = page,
             PageSize = pageSize,
@@ -257,23 +249,19 @@ public class ExportBillOverdueService
         bool refresh = false,
         DateTime? dateFrom = null)
     {
-        var selectedGroup = string.IsNullOrWhiteSpace(groupName) ? DefaultGroupName : groupName.Trim();
-        if (!IsPartyOutstandingGroup(selectedGroup))
-            selectedGroup = DefaultGroupName;
+        var selectedGroups = ParseSelectedGroups(groupName);
+        var groupLabel = FormatGroupLabel(selectedGroups);
 
         var companyLabel = string.IsNullOrWhiteSpace(company) ? "All Companies" : company.Trim();
         var asOfDate = asOf.Date;
         var fromDate = ResolveDateFrom(dateFrom, asOfDate);
-        var universeKey = UniverseCacheKey(asOfDate, selectedGroup);
-        var agingKey = AgingReportCacheKey(universeKey, companyLabel, fromDate);
+        var mergeKey = MergedUniverseCacheKey(asOfDate, selectedGroups);
+        var agingKey = AgingReportCacheKey(mergeKey, companyLabel, fromDate);
 
         if (refresh)
         {
-            _cache.Remove(universeKey);
+            InvalidateGroupCaches(asOfDate, selectedGroups, companyLabel, fromDate);
             _cache.Remove(agingKey);
-            _cache.Remove(AgingReportCacheKey(universeKey, "All Companies", fromDate));
-            _cache.Remove($"{universeKey}|{companyLabel}|xlsx-v14|{fromDate:yyyy-MM-dd}");
-            _cache.Remove($"{universeKey}|All Companies|xlsx-v14|{fromDate:yyyy-MM-dd}");
         }
         else if (_cache.TryGetValue(agingKey, out ExportAgingReportDto? cachedReport) && cachedReport is not null)
         {
@@ -281,8 +269,8 @@ public class ExportBillOverdueService
         }
 
         // Aging matches ERP FrmReceivable / FrmAgingReport1: do not strip intercompany.
-        var rows = await GetOrLoadRowsAsync(universeKey, asOfDate, selectedGroup, companyLabel);
-        var report = BuildAgingReport(rows, companyLabel, selectedGroup, fromDate, asOfDate);
+        var rows = await GetOrLoadMergedRowsAsync(asOfDate, selectedGroups, companyLabel);
+        var report = BuildAgingReport(rows, companyLabel, groupLabel, fromDate, asOfDate);
         _cache.Set(agingKey, report, CacheTtl);
         return report;
     }
@@ -461,10 +449,56 @@ public class ExportBillOverdueService
     }
 
     private static string UniverseCacheKey(DateTime asOfDate, string selectedGroup) =>
-        $"export-bill-overdue-v27|{asOfDate:yyyy-MM-dd}|{selectedGroup}";
+        $"export-bill-overdue-v28|{asOfDate:yyyy-MM-dd}|{selectedGroup}";
+
+    private static string MergedUniverseCacheKey(DateTime asOfDate, IReadOnlyList<string> groups) =>
+        $"export-bill-overdue-v28-merge|{asOfDate:yyyy-MM-dd}|{string.Join("|", groups)}";
 
     private static string AgingReportCacheKey(string universeKey, string companyLabel, DateTime fromDate) =>
         $"{universeKey}|aging-signed-v1|{companyLabel}|{fromDate:yyyy-MM-dd}";
+
+    /// <summary>
+    /// One or more ledger groups (Debtors-Domestic|Debtors-Overseas). Separators: | or ; .
+    /// </summary>
+    public static List<string> ParseSelectedGroups(string? groupName)
+    {
+        var parts = (groupName ?? "")
+            .Split(['|', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(IsPartyOutstandingGroup)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(g => GroupSortKey(g))
+            .ThenBy(g => g, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (parts.Count == 0)
+            parts.Add(DefaultGroupName);
+        return parts;
+    }
+
+    public static string FormatGroupLabel(IReadOnlyList<string> groups) =>
+        groups.Count <= 1 ? groups[0] : string.Join(" + ", groups);
+
+    private void InvalidateGroupCaches(
+        DateTime asOfDate,
+        IReadOnlyList<string> groups,
+        string companyLabel,
+        DateTime fromDate)
+    {
+        foreach (var g in groups)
+        {
+            var key = UniverseCacheKey(asOfDate, g);
+            _cache.Remove(key);
+            _cache.Remove(AgingReportCacheKey(key, companyLabel, fromDate));
+            _cache.Remove(AgingReportCacheKey(key, "All Companies", fromDate));
+            _cache.Remove($"{key}|{companyLabel}|xlsx-v14|{fromDate:yyyy-MM-dd}");
+            _cache.Remove($"{key}|All Companies|xlsx-v14|{fromDate:yyyy-MM-dd}");
+            _cache.Remove($"{key}|co|{companyLabel}");
+        }
+
+        var mergeKey = MergedUniverseCacheKey(asOfDate, groups);
+        _cache.Remove(mergeKey);
+        _cache.Remove(AgingReportCacheKey(mergeKey, companyLabel, fromDate));
+        _cache.Remove($"{mergeKey}|{companyLabel}|xlsx-v14|{fromDate:yyyy-MM-dd}");
+    }
 
     public async Task<byte[]> BuildExportAsync(
         string company,
@@ -472,25 +506,24 @@ public class ExportBillOverdueService
         string? groupName,
         DateTime? dateFrom = null)
     {
-        var selectedGroup = string.IsNullOrWhiteSpace(groupName) ? DefaultGroupName : groupName.Trim();
-        if (!IsPartyOutstandingGroup(selectedGroup))
-            selectedGroup = DefaultGroupName;
+        var selectedGroups = ParseSelectedGroups(groupName);
+        var groupLabel = FormatGroupLabel(selectedGroups);
 
         var companyLabel = string.IsNullOrWhiteSpace(company) ? "All Companies" : company.Trim();
         var asOfDate = asOf.Date;
         var fromDate = ResolveDateFrom(dateFrom, asOfDate);
-        var universeKey = UniverseCacheKey(asOfDate, selectedGroup);
-        var excelKey = $"{universeKey}|{companyLabel}|xlsx-v14|{fromDate:yyyy-MM-dd}";
+        var mergeKey = MergedUniverseCacheKey(asOfDate, selectedGroups);
+        var excelKey = $"{mergeKey}|{companyLabel}|xlsx-v14|{fromDate:yyyy-MM-dd}";
         if (_cache.TryGetValue(excelKey, out byte[]? cachedExcel) && cachedExcel is { Length: > 0 })
             return cachedExcel;
 
-        var rows = await GetOrLoadRowsAsync(universeKey, asOfDate, selectedGroup, companyLabel);
+        var rows = await GetOrLoadMergedRowsAsync(asOfDate, selectedGroups, companyLabel);
         var ic = await GetIntercompanyExclusionAsync();
         var bytes = BuildAttractiveWorkbook(
             ExcludeIntercompany(rows, ic),
             rows,
             companyLabel,
-            selectedGroup,
+            groupLabel,
             fromDate,
             asOfDate);
         _cache.Set(excelKey, bytes, TimeSpan.FromMinutes(30));
@@ -525,14 +558,67 @@ public class ExportBillOverdueService
         DateTime asOf,
         string? groupName)
     {
-        var selectedGroup = string.IsNullOrWhiteSpace(groupName) ? DefaultGroupName : groupName.Trim();
-        if (!IsPartyOutstandingGroup(selectedGroup))
-            selectedGroup = DefaultGroupName;
+        var selectedGroups = ParseSelectedGroups(groupName);
+        var groupLabel = FormatGroupLabel(selectedGroups);
         var companyLabel = string.IsNullOrWhiteSpace(company) ? "All Companies" : company.Trim();
         var asOfDate = asOf.Date;
-        var rows = await GetOrLoadRowsAsync(
-            UniverseCacheKey(asOfDate, selectedGroup), asOfDate, selectedGroup, companyLabel);
-        return (rows, companyLabel, selectedGroup, asOfDate);
+        var rows = await GetOrLoadMergedRowsAsync(asOfDate, selectedGroups, companyLabel);
+        return (rows, companyLabel, groupLabel, asOfDate);
+    }
+
+    private async Task<List<ExportBillOverdueItemDto>> GetOrLoadMergedRowsAsync(
+        DateTime asOfDate,
+        IReadOnlyList<string> groups,
+        string companyLabel)
+    {
+        if (groups.Count == 1)
+        {
+            var g = groups[0];
+            return await GetOrLoadRowsAsync(UniverseCacheKey(asOfDate, g), asOfDate, g, companyLabel);
+        }
+
+        var mergeKey = $"{MergedUniverseCacheKey(asOfDate, groups)}|co|{companyLabel}";
+        if (_cache.TryGetValue(mergeKey, out List<ExportBillOverdueItemDto>? cached) && cached is not null)
+            return cached;
+
+        var gate = LoadLocks.GetOrAdd(mergeKey, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync();
+        try
+        {
+            if (_cache.TryGetValue(mergeKey, out cached) && cached is not null)
+                return cached;
+
+            // Load each ledger group in parallel (reuses per-group cache).
+            var parts = await Task.WhenAll(groups.Select(g =>
+                GetOrLoadRowsAsync(UniverseCacheKey(asOfDate, g), asOfDate, g, companyLabel)));
+            var merged = MergeBillRows(parts.SelectMany(p => p));
+            _cache.Set(mergeKey, merged, CacheTtl);
+            return merged;
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    private static List<ExportBillOverdueItemDto> MergeBillRows(IEnumerable<ExportBillOverdueItemDto> rows)
+    {
+        var map = new Dictionary<string, ExportBillOverdueItemDto>(StringComparer.OrdinalIgnoreCase);
+        foreach (var row in rows)
+        {
+            var key = $"{row.CompanyName}\u001f{row.LedgerName}\u001f{row.BillNo}";
+            if (!map.TryGetValue(key, out var existing) ||
+                Math.Abs(row.PendingAmount) > Math.Abs(existing.PendingAmount))
+            {
+                map[key] = row;
+            }
+        }
+
+        return map.Values
+            .OrderByDescending(r => r.OverdueDays)
+            .ThenBy(r => r.LedgerName, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(r => r.BillNo, StringComparer.OrdinalIgnoreCase)
+            .ToList();
     }
 
     private static string DisplayCompanyLabel(string companyLabel) =>
