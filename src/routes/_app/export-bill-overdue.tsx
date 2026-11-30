@@ -319,7 +319,8 @@ function ExportBillOverduePage() {
       bypassCacheRef.current = false;
       return data;
     },
-    enabled: filtersReady && view === "overdue",
+    // Prefetch both views so switching Overdue ↔ Aging reuses the same warm universe.
+    enabled: filtersReady,
     staleTime: 60 * 60_000,
     gcTime: 4 * 60 * 60_000,
     retry: 1,
@@ -341,7 +342,7 @@ function ExportBillOverduePage() {
       bypassCacheRef.current = false;
       return data;
     },
-    enabled: filtersReady && view === "aging",
+    enabled: filtersReady,
     staleTime: 60 * 60_000,
     gcTime: 4 * 60 * 60_000,
     retry: 1,
