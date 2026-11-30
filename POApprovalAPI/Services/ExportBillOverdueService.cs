@@ -626,9 +626,6 @@ public class ExportBillOverdueService
             line.BillCount += 1;
         }
 
-        foreach (var bucket in buckets)
-            bucket.PendingAmount = Math.Round(bucket.PendingAmount, 2, MidpointRounding.AwayFromZero);
-
         var customers = map.Values
             .Select(c =>
             {
@@ -640,10 +637,31 @@ public class ExportBillOverdueService
                 return c;
             })
             .Where(c => Math.Round(Math.Abs(c.Total), 0) != 0)
+            // Debtors with a net credit balance are not receivable outstanding.
+            .Where(c => !IsDebtorGroup(sectionGroup) || c.Total > 0)
             .OrderByDescending(c => c.Total)
             .ThenBy(c => c.CustomerName, StringComparer.OrdinalIgnoreCase)
             .ThenBy(c => c.CompanyName, StringComparer.OrdinalIgnoreCase)
             .ToList();
+
+        // Rebuild section KPIs from the filtered party list (drops credit-balance debtors).
+        buckets = EmptyBuckets();
+        totalPending = 0;
+        totalBills = 0;
+        foreach (var c in customers)
+        {
+            totalPending += c.Total;
+            totalBills += c.BillCount;
+            for (var i = 0; i < c.Amounts.Length && i < buckets.Count; i++)
+            {
+                if (Math.Round(Math.Abs(c.Amounts[i]), 0) == 0) continue;
+                buckets[i].PendingAmount += c.Amounts[i];
+                buckets[i].BillCount += 1;
+            }
+        }
+
+        foreach (var bucket in buckets)
+            bucket.PendingAmount = Math.Round(bucket.PendingAmount, 2, MidpointRounding.AwayFromZero);
 
         return new ExportAgingSectionDto
         {
@@ -654,6 +672,10 @@ public class ExportBillOverdueService
             Customers = customers,
         };
     }
+
+    private static bool IsDebtorGroup(string? group) =>
+        !string.IsNullOrWhiteSpace(group) &&
+        group.Contains("Debtors", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Preload companies, groups, overdue + aging so the UI opens on a cache hit.
@@ -690,7 +712,7 @@ public class ExportBillOverdueService
         $"export-bill-overdue-v30-merge|{asOfDate:yyyy-MM-dd}|{string.Join("|", groups)}";
 
     private static string AgingReportCacheKey(string universeKey, string companyLabel, DateTime fromDate) =>
-        $"{universeKey}|aging-noic-noerd-v3|{companyLabel}|{fromDate:yyyy-MM-dd}";
+        $"{universeKey}|aging-noic-noerd-debitonly-v4|{companyLabel}|{fromDate:yyyy-MM-dd}";
 
     /// <summary>
     /// One or more ledger groups (Debtors-Domestic|Debtors-Overseas). Separators: | or ; .
@@ -724,15 +746,15 @@ public class ExportBillOverdueService
             _cache.Remove(key);
             _cache.Remove(AgingReportCacheKey(key, companyLabel, fromDate));
             _cache.Remove(AgingReportCacheKey(key, "All Companies", fromDate));
-            _cache.Remove($"{key}|{companyLabel}|xlsx-v17|{fromDate:yyyy-MM-dd}");
-            _cache.Remove($"{key}|All Companies|xlsx-v17|{fromDate:yyyy-MM-dd}");
+            _cache.Remove($"{key}|{companyLabel}|xlsx-v18|{fromDate:yyyy-MM-dd}");
+            _cache.Remove($"{key}|All Companies|xlsx-v18|{fromDate:yyyy-MM-dd}");
             _cache.Remove($"{key}|co|{companyLabel}");
         }
 
         var mergeKey = MergedUniverseCacheKey(asOfDate, groups);
         _cache.Remove(mergeKey);
         _cache.Remove(AgingReportCacheKey(mergeKey, companyLabel, fromDate));
-        _cache.Remove($"{mergeKey}|{companyLabel}|xlsx-v17|{fromDate:yyyy-MM-dd}");
+        _cache.Remove($"{mergeKey}|{companyLabel}|xlsx-v18|{fromDate:yyyy-MM-dd}");
     }
 
     public async Task<byte[]> BuildExportAsync(
@@ -748,7 +770,7 @@ public class ExportBillOverdueService
         var asOfDate = asOf.Date;
         var fromDate = ResolveDateFrom(dateFrom, asOfDate);
         var mergeKey = MergedUniverseCacheKey(asOfDate, selectedGroups);
-        var excelKey = $"{mergeKey}|{companyLabel}|xlsx-v17|{fromDate:yyyy-MM-dd}";
+        var excelKey = $"{mergeKey}|{companyLabel}|xlsx-v18|{fromDate:yyyy-MM-dd}";
         if (_cache.TryGetValue(excelKey, out byte[]? cachedExcel) && cachedExcel is { Length: > 0 })
             return cachedExcel;
 
