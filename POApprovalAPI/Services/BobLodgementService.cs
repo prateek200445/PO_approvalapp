@@ -408,7 +408,7 @@ public sealed class BobLodgementService
             form.SetField("untitled114", compact);
             form.SetField("untitled117", compact);
 
-            // Authorised signatory left blank until a real signature is uploaded.
+            // Stamp authorised signatory block (company line + signature + designation).
             StampCompanySignature(stamper, profile);
 
             stamper.FormFlattening = false;
@@ -435,14 +435,13 @@ public sealed class BobLodgementService
         }
 
         // PDF coords are bottom-left origin (A4 ≈ 595 x 842).
-        // Blank "Authorised Signatory with Company/Firm seal" box sits bottom-right,
-        // right of the Date field and above the label text.
+        // Full block image: "For, COMPANY" + ink signature + "Authorized Signatory".
         // Page 1 — date untitled88 ~ [45,150]–[211,166]; box to the right.
-        StampSignatureOnPage(stamper, img, page: 1, x: 355f, y: 150f, maxWidth: 200f, maxHeight: 45f);
+        StampSignatureOnPage(stamper, img, page: 1, x: 340f, y: 128f, maxWidth: 220f, maxHeight: 78f);
         // Page 2 — date untitled114 ~ [48,132]–[203,154].
-        StampSignatureOnPage(stamper, img, page: 2, x: 355f, y: 150f, maxWidth: 200f, maxHeight: 45f);
+        StampSignatureOnPage(stamper, img, page: 2, x: 340f, y: 128f, maxWidth: 220f, maxHeight: 78f);
         // Page 3 — FEMA date untitled117 ~ [48,257]–[208,278].
-        StampSignatureOnPage(stamper, img, page: 3, x: 355f, y: 252f, maxWidth: 200f, maxHeight: 50f);
+        StampSignatureOnPage(stamper, img, page: 3, x: 340f, y: 228f, maxWidth: 220f, maxHeight: 82f);
     }
 
     private static void StampSignatureOnPage(
@@ -546,7 +545,7 @@ public sealed class BobLodgementService
             "Plastene India Limited (PIL)",
             "PIL",
             "bob-lodgement-pil.pdf",
-            "", // signature blank until real sign uploaded
+            "signature-pil.png",
             "Plastene India Limited%",
             "PLASTENE INDIA%",
             "SME",
@@ -562,7 +561,7 @@ public sealed class BobLodgementService
             "KP Woven Private Limited (KPW)",
             "KPW",
             "bob-lodgement-kpw.pdf",
-            "", // signature blank until real sign uploaded
+            "signature-kpw.png",
             "K.P. WOVEN%",
             "KP WOVEN%",
             "SME",
