@@ -10,8 +10,8 @@ namespace POApprovalAPI.Controllers;
 public class AuthController : ControllerBase
 {
     /// <summary>
-    /// ERP appends a 1-char rights marker to LoginRights.Password (checked via RIGHT(Password,1)).
-    /// Portal users type the password only — never that marker.
+    /// ERP historically appended a 1-char rights marker to LoginRights.Password.
+    /// Portal: passwords without that marker stay as-is; markers are stripped when present.
     /// </summary>
     private static readonly HashSet<char> RightsIdentifiers = new(
         "agnpsmfrudehxAGNPSMFRUDEHX".ToCharArray());
@@ -58,6 +58,10 @@ public class AuthController : ControllerBase
                 fullName = portalUser.FullName;
                 authority = portalUser.Authority;
                 deptt = portalUser.Deptt;
+
+                // Passwords that already have no identifier stay unchanged;
+                // ones still carrying a trailing rights letter get it removed.
+                await TryStripStoredRightsIdentifierAsync(portal, userName);
             }
         }
         catch
@@ -104,20 +108,20 @@ public class AuthController : ControllerBase
     }
 
     /// <summary>
-    /// Change password using plain passwords (no rights identifier).
-    /// The existing trailing ERP rights marker on LoginRights.Password is preserved.
+    /// Change password using plain passwords only (no rights identifier stored).
     /// </summary>
     [HttpPost("change-password")]
     public async Task<IActionResult> ChangePassword(ChangePasswordRequest request)
     {
         var userName = (request.UserName ?? "").Trim();
         var currentPassword = NormalizeTypedPassword(request.CurrentPassword);
-        var newPassword = NormalizeTypedPassword(request.NewPassword);
+        // New password is stored plain — drop a trailing rights letter if typed by habit.
+        var newPassword = StripTypedRightsSuffix(NormalizeTypedPassword(request.NewPassword));
         if (userName.Length == 0 || currentPassword.Length == 0)
             return BadRequest(new { message = "Current password is required." });
         if (newPassword.Length < 3)
             return BadRequest(new { message = "New password must be at least 3 characters." });
-        if (newPassword.Length > 49)
+        if (newPassword.Length > 50)
             return BadRequest(new { message = "New password is too long." });
 
         try
@@ -135,17 +139,11 @@ WHERE LTRIM(RTRIM(Name)) = @UserName",
             if (!PasswordMatchesStored(stored, currentPassword))
                 return Unauthorized(new { message = "Current password is incorrect." });
 
-            var rights = GetRightsSuffix(stored);
-            // Keep ERP rights marker; users never type it.
-            var newStored = newPassword + rights;
-            if (newStored.Length > 50)
-                return BadRequest(new { message = "New password is too long." });
-
             var updated = await portal.ExecuteAsync(@"
 UPDATE Loginentry.dbo.LoginRights
 SET Password = @NewPassword
 WHERE LTRIM(RTRIM(Name)) = @UserName",
-                new { UserName = userName, NewPassword = newStored });
+                new { UserName = userName, NewPassword = newPassword });
 
             if (updated <= 0)
                 return StatusCode(500, new { message = "Password could not be updated." });
@@ -158,12 +156,35 @@ WHERE LTRIM(RTRIM(Name)) = @UserName",
         }
     }
 
+    /// <summary>
+    /// If Password ends with a known rights identifier, remove that one character.
+    /// Passwords that do not end with an identifier are left unchanged.
+    /// </summary>
+    private static async Task TryStripStoredRightsIdentifierAsync(
+        System.Data.IDbConnection portal,
+        string userName)
+    {
+        try
+        {
+            await portal.ExecuteAsync(@"
+UPDATE Loginentry.dbo.LoginRights
+SET Password = LEFT(RTRIM(Password), LEN(RTRIM(Password)) - 1)
+WHERE LTRIM(RTRIM(Name)) = @UserName
+  AND LEN(RTRIM(Password)) > 1
+  AND RIGHT(RTRIM(Password), 1) IN ('a','g','n','p','s','m','f','r','u','d','e','h','x','A','G','N','P','S','M','F','R','U','D','E','H','X')",
+                new { UserName = userName });
+        }
+        catch
+        {
+            // Login already succeeded; stripping is best-effort.
+        }
+    }
+
     private static string NormalizeTypedPassword(string? password)
         => (password ?? "").TrimEnd();
 
     /// <summary>
-    /// If the user accidentally typed the trailing rights letter, drop it so login
-    /// still matches the real password core.
+    /// Drop a trailing rights letter from typed input when present; otherwise leave unchanged.
     /// </summary>
     private static string StripTypedRightsSuffix(string password)
     {
@@ -174,14 +195,16 @@ WHERE LTRIM(RTRIM(Name)) = @UserName",
             : password;
     }
 
-    private static string GetRightsSuffix(string stored)
+    private static bool HasRightsSuffix(string stored)
     {
         var trimmed = stored.TrimEnd();
-        if (trimmed.Length == 0)
-            return "";
-        return RightsIdentifiers.Contains(trimmed[^1])
-            ? trimmed[^1].ToString()
-            : "";
+        return trimmed.Length > 1 && RightsIdentifiers.Contains(trimmed[^1]);
+    }
+
+    private static string PasswordCore(string stored)
+    {
+        var trimmed = stored.TrimEnd();
+        return HasRightsSuffix(trimmed) ? trimmed[..^1] : trimmed;
     }
 
     private static bool PasswordMatchesStored(string stored, string typed)
@@ -191,14 +214,14 @@ WHERE LTRIM(RTRIM(Name)) = @UserName",
             return true;
 
         var typedCore = StripTypedRightsSuffix(typed);
-        if (storedTrim.Length > 1)
-        {
-            var storedCore = storedTrim[..^1];
-            if (storedCore == typed || storedCore == typedCore)
-                return true;
-        }
+        var storedCore = PasswordCore(storedTrim);
 
-        return storedTrim == typedCore;
+        // Stored without identifier: only exact (or typed-with-accidental-ident) match.
+        if (!HasRightsSuffix(storedTrim))
+            return storedTrim == typedCore;
+
+        // Stored with identifier: accept plain core or core+ident.
+        return storedCore == typed || storedCore == typedCore;
     }
 
     private static object PasswordMatchParams(string userName, string password)
@@ -213,8 +236,9 @@ WHERE LTRIM(RTRIM(Name)) = @UserName",
     }
 
     /// <summary>
-    /// Accept exact stored password, password without trailing rights char,
-    /// or typed password that still included the rights char.
+    /// Exact match always.
+    /// Strip the last stored character only when it is a known rights identifier.
+    /// Passwords without an identifier are not truncated for matching.
     /// </summary>
     private static string PasswordMatchSql(string passwordColumn)
         => $@"(
@@ -222,10 +246,12 @@ WHERE LTRIM(RTRIM(Name)) = @UserName",
      OR RTRIM({passwordColumn}) = @PasswordCore
      OR (
             LEN(RTRIM({passwordColumn})) > 1
+        AND RIGHT(RTRIM({passwordColumn}), 1) IN ('a','g','n','p','s','m','f','r','u','d','e','h','x','A','G','N','P','S','M','F','R','U','D','E','H','X')
         AND LEFT(RTRIM({passwordColumn}), LEN(RTRIM({passwordColumn})) - 1) = @Password
         )
      OR (
             LEN(RTRIM({passwordColumn})) > 1
+        AND RIGHT(RTRIM({passwordColumn}), 1) IN ('a','g','n','p','s','m','f','r','u','d','e','h','x','A','G','N','P','S','M','F','R','U','D','E','H','X')
         AND LEFT(RTRIM({passwordColumn}), LEN(RTRIM({passwordColumn})) - 1) = @PasswordCore
         )
       )";
