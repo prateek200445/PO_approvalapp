@@ -2,6 +2,7 @@ import { createFileRoute, Link, useNavigate, useRouter } from "@tanstack/react-r
 import { useState, useEffect } from "react";
 import { KeyRound, LogOut, Building2, Server, Phone, Mail, Sparkles, ChevronRight } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
+import { getApiUrl } from "@/lib/api-config";
 import { toast } from "sonner";
 import { ServerSettingsModal } from "@/components/ServerSettingsModal";
 
@@ -16,6 +17,10 @@ function Profile() {
   const router = useRouter();
   const [showPwd, setShowPwd] = useState(false);
   const [showServerSettings, setShowServerSettings] = useState(false);
+  const [currentPwd, setCurrentPwd] = useState("");
+  const [newPwd, setNewPwd] = useState("");
+  const [confirmPwd, setConfirmPwd] = useState("");
+  const [pwdSaving, setPwdSaving] = useState(false);
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: "instant" });
@@ -118,7 +123,12 @@ function Profile() {
         <h2 className="text-sm font-semibold">Account Actions</h2>
         <div className="mt-4 space-y-2">
           <button
-            onClick={() => setShowPwd(true)}
+            onClick={() => {
+              setCurrentPwd("");
+              setNewPwd("");
+              setConfirmPwd("");
+              setShowPwd(true);
+            }}
             className="flex w-full cursor-pointer items-center justify-between rounded-lg border border-border bg-surface p-3 text-left hover:bg-secondary"
           >
             <div className="flex items-center gap-3">
@@ -154,43 +164,100 @@ function Profile() {
       {showPwd && (
         <div
           className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-4 sm:items-center"
-          onClick={() => setShowPwd(false)}
+          onClick={() => {
+            if (pwdSaving) return;
+            setShowPwd(false);
+          }}
         >
           <div className="w-full max-w-sm rounded-xl bg-card p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
             <h3 className="text-base font-semibold">Change Password</h3>
-            <p className="mt-1 text-sm text-muted-foreground">Enter your current and password.</p>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Use your password only — do not add the trailing ERP rights letter (p/s/a/…).
+            </p>
             <div className="mt-4 space-y-3">
               <input
                 type="password"
+                autoComplete="current-password"
                 placeholder="Current password"
+                value={currentPwd}
+                onChange={(e) => setCurrentPwd(e.target.value)}
                 className="h-10 w-full rounded-md border border-input bg-surface px-3 text-sm outline-none focus:border-ring focus:ring-2 focus:ring-ring/20"
               />
               <input
                 type="password"
+                autoComplete="new-password"
                 placeholder="New password"
+                value={newPwd}
+                onChange={(e) => setNewPwd(e.target.value)}
                 className="h-10 w-full rounded-md border border-input bg-surface px-3 text-sm outline-none focus:border-ring focus:ring-2 focus:ring-ring/20"
               />
               <input
                 type="password"
+                autoComplete="new-password"
                 placeholder="Confirm new password"
+                value={confirmPwd}
+                onChange={(e) => setConfirmPwd(e.target.value)}
                 className="h-10 w-full rounded-md border border-input bg-surface px-3 text-sm outline-none focus:border-ring focus:ring-2 focus:ring-ring/20"
               />
             </div>
             <div className="mt-5 flex gap-2">
               <button
+                type="button"
+                disabled={pwdSaving}
                 onClick={() => setShowPwd(false)}
-                className="h-10 flex-1 rounded-md border border-input bg-surface text-sm font-medium hover:bg-secondary"
+                className="h-10 flex-1 rounded-md border border-input bg-surface text-sm font-medium hover:bg-secondary disabled:opacity-60"
               >
                 Cancel
               </button>
               <button
-                onClick={() => {
-                  setShowPwd(false);
-                  toast.success("Password updated");
+                type="button"
+                disabled={pwdSaving}
+                onClick={async () => {
+                  if (!user?.username) {
+                    toast.error("Not signed in");
+                    return;
+                  }
+                  if (!currentPwd || !newPwd) {
+                    toast.error("Enter current and new password");
+                    return;
+                  }
+                  if (newPwd !== confirmPwd) {
+                    toast.error("New passwords do not match");
+                    return;
+                  }
+                  setPwdSaving(true);
+                  try {
+                    const response = await fetch(getApiUrl("/api/Auth/change-password"), {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        userName: user.username,
+                        currentPassword: currentPwd,
+                        newPassword: newPwd,
+                      }),
+                    });
+                    const data = await response.json().catch(() => ({}));
+                    if (!response.ok) {
+                      throw new Error(
+                        typeof data?.message === "string" && data.message.trim()
+                          ? data.message
+                          : "Could not update password",
+                      );
+                    }
+                    setShowPwd(false);
+                    setCurrentPwd("");
+                    setNewPwd("");
+                    setConfirmPwd("");
+                    toast.success("Password updated");
+                  } catch (err) {
+                    toast.error(err instanceof Error ? err.message : "Could not update password");
+                  } finally {
+                    setPwdSaving(false);
+                  }
                 }}
-                className="h-10 flex-1 rounded-md bg-primary text-sm font-semibold text-primary-foreground hover:bg-primary/90"
+                className="h-10 flex-1 rounded-md bg-primary text-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
               >
-                Update
+                {pwdSaving ? "Updating…" : "Update"}
               </button>
             </div>
           </div>

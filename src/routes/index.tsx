@@ -102,7 +102,9 @@ function Login() {
           </div>
 
           <h2 className="text-2xl font-semibold tracking-tight text-neutral-900">Welcome!</h2>
-          <p className="mt-1 text-sm text-neutral-500">Use your corporate credentials to continue.</p>
+          <p className="mt-1 text-sm text-neutral-500">
+            Use your ERP username and password only — no trailing rights letter (p/s/a/…).
+          </p>
 
           <form onSubmit={submit} className="mt-7 space-y-4">
             <div className="space-y-1.5">
