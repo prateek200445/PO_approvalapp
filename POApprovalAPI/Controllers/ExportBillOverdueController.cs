@@ -120,6 +120,10 @@ public class ExportBillOverdueController : ControllerBase
                 totalBills = result.TotalBills,
                 buckets = result.Buckets,
                 customers = result.Customers,
+                companyColumns = result.CompanyColumns,
+                pivotCompanies = result.PivotCompanies,
+                showCompanyColumn = result.ShowCompanyColumn,
+                sections = result.Sections,
             });
         }
         catch (Exception)

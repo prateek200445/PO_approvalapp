@@ -224,7 +224,7 @@ public class ExportBillOverdueService
             DateFrom = fromDate.ToString("yyyy-MM-dd"),
             AsOf = asOfDate.ToString("yyyy-MM-dd"),
             GroupName = groupLabel,
-            Source = "ERP FrmReceivable BindGrid (dueamount); overdue grid excludes IC",
+            Source = "ERP FrmReceivable BindGrid (dueamount); IC excluded",
             Page = page,
             PageSize = pageSize,
             TotalCount = total,
@@ -268,11 +268,108 @@ public class ExportBillOverdueService
             return cachedReport;
         }
 
-        // Aging matches ERP FrmReceivable / FrmAgingReport1: do not strip intercompany.
-        var rows = await GetOrLoadMergedRowsAsync(asOfDate, selectedGroups, companyLabel);
-        var report = BuildAgingReport(rows, companyLabel, groupLabel, fromDate, asOfDate);
+        var ic = await GetIntercompanyExclusionAsync();
+        // Multi-group: load each ledger group separately so Domestic / Overseas stay bifurcated.
+        ExportAgingReportDto report;
+        if (selectedGroups.Count > 1)
+        {
+            report = await BuildMultiGroupAgingReportAsync(
+                selectedGroups, companyLabel, groupLabel, fromDate, asOfDate, ic);
+        }
+        else
+        {
+            var universe = await GetOrLoadMergedRowsAsync(asOfDate, selectedGroups, companyLabel);
+            var rows = ExcludeIntercompany(universe, ic);
+            report = BuildAgingReport(rows, companyLabel, groupLabel, fromDate, asOfDate, selectedGroups);
+        }
         _cache.Set(agingKey, report, CacheTtl);
         return report;
+    }
+
+    private async Task<ExportAgingReportDto> BuildMultiGroupAgingReportAsync(
+        IReadOnlyList<string> selectedGroups,
+        string companyLabel,
+        string groupLabel,
+        DateTime fromDate,
+        DateTime asOfDate,
+        IcExclusion ic)
+    {
+        var sectionRows = new List<(string Group, List<ExportBillOverdueItemDto> Rows)>();
+        foreach (var group in selectedGroups)
+        {
+            var universe = await GetOrLoadMergedRowsAsync(asOfDate, new[] { group }, companyLabel);
+            var rows = ExcludeIntercompany(universe, ic);
+            foreach (var row in rows)
+                row.LedgerGroup = group;
+            sectionRows.Add((group, rows));
+        }
+
+        var allRows = sectionRows.SelectMany(s => s.Rows).ToList();
+        var distinctCompanies = allRows
+            .Select(r => (r.CompanyName ?? "").Trim())
+            .Where(n => n.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var pivotCompanies = distinctCompanies.Count is >= 2 and <= MaxPivotCompanyColumns;
+        var companyColumns = pivotCompanies ? distinctCompanies : new List<string>();
+        var companyIndex = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < companyColumns.Count; i++)
+            companyIndex[companyColumns[i]] = i;
+
+        var showCompanyRow = !pivotCompanies && (
+            companyLabel.Equals("All Companies", StringComparison.OrdinalIgnoreCase) ||
+            companyLabel.Contains("(All)", StringComparison.OrdinalIgnoreCase) ||
+            companyLabel.StartsWith("G-", StringComparison.OrdinalIgnoreCase) ||
+            companyLabel.Contains(','));
+
+        var overallBuckets = EmptyBuckets();
+        var sections = new List<ExportAgingSectionDto>();
+        var flatCustomers = new List<ExportAgingCustomerDto>();
+        var totalPending = 0d;
+        var totalBills = 0;
+
+        foreach (var (group, rows) in sectionRows)
+        {
+            var built = BuildAgingSection(
+                rows,
+                group,
+                asOfDate,
+                pivotCompanies,
+                showCompanyRow,
+                companyColumns,
+                companyIndex);
+            // Always keep the section so bifurcation is visible even if one group is empty.
+            sections.Add(built);
+            flatCustomers.AddRange(built.Customers);
+            totalPending += built.TotalPending;
+            totalBills += built.TotalBills;
+            for (var i = 0; i < overallBuckets.Count; i++)
+            {
+                overallBuckets[i].PendingAmount += built.Buckets[i].PendingAmount;
+                overallBuckets[i].BillCount += built.Buckets[i].BillCount;
+            }
+        }
+
+        foreach (var bucket in overallBuckets)
+            bucket.PendingAmount = Math.Round(bucket.PendingAmount, 2, MidpointRounding.AwayFromZero);
+
+        return new ExportAgingReportDto
+        {
+            Company = companyLabel,
+            DateFrom = fromDate.ToString("yyyy-MM-dd"),
+            AsOf = asOfDate.ToString("yyyy-MM-dd"),
+            GroupName = groupLabel,
+            TotalPending = Math.Round(totalPending, 2, MidpointRounding.AwayFromZero),
+            TotalBills = totalBills,
+            Buckets = overallBuckets,
+            Customers = flatCustomers,
+            CompanyColumns = companyColumns,
+            PivotCompanies = pivotCompanies,
+            ShowCompanyColumn = showCompanyRow,
+            Sections = sections,
+        };
     }
 
     /// <summary>
@@ -334,17 +431,129 @@ public class ExportBillOverdueService
     }
 
     /// <summary>
+    /// Max company unit columns in a pivoted aging sheet (group of 3–4 units fits; All Companies stays row-wise).
+    /// </summary>
+    private const int MaxPivotCompanyColumns = 12;
+
+    /// <summary>
     /// ERP FrmAgingReport1: signed bill lines (CR negative), age by BillDateOverdueDays slabs.
     /// On Account + day 0 stay in party/grand total only (Notoverdue); not dumped into 1–30 or 121+.
+    /// Multi-group → section bifurcation; 2–12 companies → company columns (already pivoted).
     /// </summary>
     private static ExportAgingReportDto BuildAgingReport(
         List<ExportBillOverdueItemDto> rows,
         string companyLabel,
         string selectedGroup,
         DateTime fromDate,
-        DateTime asOfDate)
+        DateTime asOfDate,
+        IReadOnlyList<string>? selectedGroups = null)
     {
-        var buckets = AgingBucketLabels.Select((label, i) => new ExportAgingBucketDto
+        var groups = selectedGroups is { Count: > 0 }
+            ? selectedGroups.ToList()
+            : ParseSelectedGroups(selectedGroup);
+
+        var distinctCompanies = rows
+            .Select(r => (r.CompanyName ?? "").Trim())
+            .Where(n => n.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var pivotCompanies = distinctCompanies.Count is >= 2 and <= MaxPivotCompanyColumns;
+        var companyColumns = pivotCompanies ? distinctCompanies : new List<string>();
+        var companyIndex = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < companyColumns.Count; i++)
+            companyIndex[companyColumns[i]] = i;
+
+        var showCompanyRow = !pivotCompanies && (
+            companyLabel.Equals("All Companies", StringComparison.OrdinalIgnoreCase) ||
+            companyLabel.Contains("(All)", StringComparison.OrdinalIgnoreCase) ||
+            companyLabel.StartsWith("G-", StringComparison.OrdinalIgnoreCase) ||
+            companyLabel.Contains(','));
+
+        var sectionNames = groups.Count > 1
+            ? groups.ToList()
+            : new List<string> { groups.FirstOrDefault() ?? selectedGroup };
+
+        var overallBuckets = EmptyBuckets();
+        var sections = new List<ExportAgingSectionDto>();
+        var flatCustomers = new List<ExportAgingCustomerDto>();
+        var totalPending = 0d;
+        var totalBills = 0;
+
+        foreach (var sectionName in sectionNames)
+        {
+            var sectionRows = groups.Count > 1
+                ? rows.Where(r =>
+                    string.Equals(
+                        string.IsNullOrWhiteSpace(r.LedgerGroup) ? sectionName : r.LedgerGroup,
+                        sectionName,
+                        StringComparison.OrdinalIgnoreCase)).ToList()
+                : rows;
+
+            var built = BuildAgingSection(
+                sectionRows,
+                sectionName,
+                asOfDate,
+                pivotCompanies,
+                showCompanyRow,
+                companyColumns,
+                companyIndex);
+
+            if (groups.Count > 1 && built.Customers.Count == 0 && Math.Abs(built.TotalPending) < 0.005)
+                continue;
+
+            sections.Add(built);
+            flatCustomers.AddRange(built.Customers);
+            totalPending += built.TotalPending;
+            totalBills += built.TotalBills;
+            for (var i = 0; i < overallBuckets.Count; i++)
+            {
+                overallBuckets[i].PendingAmount += built.Buckets[i].PendingAmount;
+                overallBuckets[i].BillCount += built.Buckets[i].BillCount;
+            }
+        }
+
+        // Multi-group with no section hits (e.g. missing LedgerGroup stamps): one combined section.
+        if (sections.Count == 0 && rows.Count > 0)
+        {
+            var built = BuildAgingSection(
+                rows,
+                selectedGroup,
+                asOfDate,
+                pivotCompanies,
+                showCompanyRow,
+                companyColumns,
+                companyIndex);
+            sections.Add(built);
+            flatCustomers.AddRange(built.Customers);
+            totalPending = built.TotalPending;
+            totalBills = built.TotalBills;
+            overallBuckets = built.Buckets;
+        }
+
+        foreach (var bucket in overallBuckets)
+            bucket.PendingAmount = Math.Round(bucket.PendingAmount, 2, MidpointRounding.AwayFromZero);
+
+        return new ExportAgingReportDto
+        {
+            Company = companyLabel,
+            DateFrom = fromDate.ToString("yyyy-MM-dd"),
+            AsOf = asOfDate.ToString("yyyy-MM-dd"),
+            GroupName = selectedGroup,
+            TotalPending = Math.Round(totalPending, 2, MidpointRounding.AwayFromZero),
+            TotalBills = totalBills,
+            Buckets = overallBuckets,
+            Customers = flatCustomers,
+            CompanyColumns = companyColumns,
+            PivotCompanies = pivotCompanies,
+            ShowCompanyColumn = showCompanyRow,
+            Sections = sections,
+        };
+    }
+
+    private static List<ExportAgingBucketDto> EmptyBuckets() =>
+        AgingBucketLabels.Select((label, i) => new ExportAgingBucketDto
         {
             Key = $"b{i}",
             Label = label,
@@ -352,7 +561,17 @@ public class ExportBillOverdueService
             BillCount = 0,
         }).ToList();
 
-        var map = new Dictionary<(string Company, string Customer), ExportAgingCustomerDto>();
+    private static ExportAgingSectionDto BuildAgingSection(
+        List<ExportBillOverdueItemDto> rows,
+        string sectionGroup,
+        DateTime asOfDate,
+        bool pivotCompanies,
+        bool showCompanyRow,
+        IReadOnlyList<string> companyColumns,
+        IReadOnlyDictionary<string, int> companyIndex)
+    {
+        var buckets = EmptyBuckets();
+        var map = new Dictionary<string, ExportAgingCustomerDto>(StringComparer.OrdinalIgnoreCase);
         var totalPending = 0d;
         var totalBills = 0;
 
@@ -373,20 +592,36 @@ public class ExportBillOverdueService
 
             var customer = AgingCustomerName(row);
             var companyName = (row.CompanyName ?? "").Trim();
-            var key = (companyName, customer);
+            var key = pivotCompanies
+                ? $"p|{customer}"
+                : showCompanyRow
+                    ? $"c|{companyName}|{customer}"
+                    : $"n|{customer}";
+
             if (!map.TryGetValue(key, out var line))
             {
                 line = new ExportAgingCustomerDto
                 {
-                    CompanyName = companyName,
+                    GroupName = sectionGroup,
+                    CompanyName = pivotCompanies ? "" : companyName,
                     CustomerName = customer,
                     Amounts = new double[AgingBucketLabels.Length],
+                    CompanyAmounts = pivotCompanies ? new double[companyColumns.Count] : Array.Empty<double>(),
                 };
                 map[key] = line;
             }
 
             if (idx >= 0)
                 line.Amounts[idx] += pending;
+            if (pivotCompanies &&
+                companyName.Length > 0 &&
+                companyIndex.TryGetValue(companyName, out var ci) &&
+                ci >= 0 &&
+                ci < line.CompanyAmounts.Length)
+            {
+                line.CompanyAmounts[ci] += pending;
+            }
+
             line.Total += pending;
             line.BillCount += 1;
         }
@@ -399,20 +634,20 @@ public class ExportBillOverdueService
             {
                 for (var i = 0; i < c.Amounts.Length; i++)
                     c.Amounts[i] = Math.Round(c.Amounts[i], 2, MidpointRounding.AwayFromZero);
+                for (var i = 0; i < c.CompanyAmounts.Length; i++)
+                    c.CompanyAmounts[i] = Math.Round(c.CompanyAmounts[i], 2, MidpointRounding.AwayFromZero);
                 c.Total = Math.Round(c.Total, 2, MidpointRounding.AwayFromZero);
                 return c;
             })
             .Where(c => Math.Round(Math.Abs(c.Total), 0) != 0)
             .OrderByDescending(c => c.Total)
             .ThenBy(c => c.CustomerName, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(c => c.CompanyName, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        return new ExportAgingReportDto
+        return new ExportAgingSectionDto
         {
-            Company = companyLabel,
-            DateFrom = fromDate.ToString("yyyy-MM-dd"),
-            AsOf = asOfDate.ToString("yyyy-MM-dd"),
-            GroupName = selectedGroup,
+            GroupName = sectionGroup,
             TotalPending = Math.Round(totalPending, 2, MidpointRounding.AwayFromZero),
             TotalBills = totalBills,
             Buckets = buckets,
@@ -449,13 +684,13 @@ public class ExportBillOverdueService
     }
 
     private static string UniverseCacheKey(DateTime asOfDate, string selectedGroup) =>
-        $"export-bill-overdue-v29|{asOfDate:yyyy-MM-dd}|{selectedGroup}";
+        $"export-bill-overdue-v30|{asOfDate:yyyy-MM-dd}|{selectedGroup}";
 
     private static string MergedUniverseCacheKey(DateTime asOfDate, IReadOnlyList<string> groups) =>
-        $"export-bill-overdue-v29-merge|{asOfDate:yyyy-MM-dd}|{string.Join("|", groups)}";
+        $"export-bill-overdue-v30-merge|{asOfDate:yyyy-MM-dd}|{string.Join("|", groups)}";
 
     private static string AgingReportCacheKey(string universeKey, string companyLabel, DateTime fromDate) =>
-        $"{universeKey}|aging-signed-v1|{companyLabel}|{fromDate:yyyy-MM-dd}";
+        $"{universeKey}|aging-noic-bifurcate-v2|{companyLabel}|{fromDate:yyyy-MM-dd}";
 
     /// <summary>
     /// One or more ledger groups (Debtors-Domestic|Debtors-Overseas). Separators: | or ; .
@@ -489,15 +724,15 @@ public class ExportBillOverdueService
             _cache.Remove(key);
             _cache.Remove(AgingReportCacheKey(key, companyLabel, fromDate));
             _cache.Remove(AgingReportCacheKey(key, "All Companies", fromDate));
-            _cache.Remove($"{key}|{companyLabel}|xlsx-v14|{fromDate:yyyy-MM-dd}");
-            _cache.Remove($"{key}|All Companies|xlsx-v14|{fromDate:yyyy-MM-dd}");
+            _cache.Remove($"{key}|{companyLabel}|xlsx-v16|{fromDate:yyyy-MM-dd}");
+            _cache.Remove($"{key}|All Companies|xlsx-v16|{fromDate:yyyy-MM-dd}");
             _cache.Remove($"{key}|co|{companyLabel}");
         }
 
         var mergeKey = MergedUniverseCacheKey(asOfDate, groups);
         _cache.Remove(mergeKey);
         _cache.Remove(AgingReportCacheKey(mergeKey, companyLabel, fromDate));
-        _cache.Remove($"{mergeKey}|{companyLabel}|xlsx-v14|{fromDate:yyyy-MM-dd}");
+        _cache.Remove($"{mergeKey}|{companyLabel}|xlsx-v16|{fromDate:yyyy-MM-dd}");
     }
 
     public async Task<byte[]> BuildExportAsync(
@@ -513,19 +748,44 @@ public class ExportBillOverdueService
         var asOfDate = asOf.Date;
         var fromDate = ResolveDateFrom(dateFrom, asOfDate);
         var mergeKey = MergedUniverseCacheKey(asOfDate, selectedGroups);
-        var excelKey = $"{mergeKey}|{companyLabel}|xlsx-v14|{fromDate:yyyy-MM-dd}";
+        var excelKey = $"{mergeKey}|{companyLabel}|xlsx-v16|{fromDate:yyyy-MM-dd}";
         if (_cache.TryGetValue(excelKey, out byte[]? cachedExcel) && cachedExcel is { Length: > 0 })
             return cachedExcel;
 
-        var rows = await GetOrLoadMergedRowsAsync(asOfDate, selectedGroups, companyLabel);
         var ic = await GetIntercompanyExclusionAsync();
+        List<ExportBillOverdueItemDto> withoutIc;
+        ExportAgingReportDto? agingReport = null;
+        if (selectedGroups.Count > 1)
+        {
+            withoutIc = new List<ExportBillOverdueItemDto>();
+            foreach (var group in selectedGroups)
+            {
+                var part = ExcludeIntercompany(
+                    await GetOrLoadMergedRowsAsync(asOfDate, new[] { group }, companyLabel),
+                    ic);
+                foreach (var row in part)
+                    row.LedgerGroup = group;
+                withoutIc.AddRange(part);
+            }
+            agingReport = await BuildMultiGroupAgingReportAsync(
+                selectedGroups, companyLabel, groupLabel, fromDate, asOfDate, ic);
+        }
+        else
+        {
+            withoutIc = ExcludeIntercompany(
+                await GetOrLoadMergedRowsAsync(asOfDate, selectedGroups, companyLabel),
+                ic);
+        }
+
         var bytes = BuildAttractiveWorkbook(
-            ExcludeIntercompany(rows, ic),
-            rows,
+            withoutIc,
+            withoutIc,
             companyLabel,
             groupLabel,
             fromDate,
-            asOfDate);
+            asOfDate,
+            selectedGroups,
+            agingReport);
         _cache.Set(excelKey, bytes, TimeSpan.FromMinutes(30));
         return bytes;
     }
@@ -594,13 +854,16 @@ public class ExportBillOverdueService
         string companyLabel,
         string selectedGroup,
         DateTime fromDate,
-        DateTime asOfDate)
+        DateTime asOfDate,
+        IReadOnlyList<string>? selectedGroups = null,
+        ExportAgingReportDto? agingReport = null)
     {
         var displayGroup = companyLabel.StartsWith("G-", StringComparison.OrdinalIgnoreCase)
             ? companyLabel[2..] + " (Group)"
             : companyLabel;
         var overdueRows = OverdueOnly(overdueUniverse);
         var totalPending = overdueRows.Sum(r => r.PendingAmount);
+        var overdueCols = selectedGroups is { Count: > 1 } ? 11 : 10;
 
         using var workbook = new XLWorkbook();
         var sheet = workbook.Worksheets.Add("Overdue bills");
@@ -613,7 +876,7 @@ public class ExportBillOverdueService
         var gold = XLColor.FromHtml("#C9A227");
         var kpiFill = XLColor.FromHtml("#F4F8FC");
 
-        sheet.Range(1, 1, 1, 10).Merge();
+        sheet.Range(1, 1, 1, overdueCols).Merge();
         var title = sheet.Cell(1, 1);
         title.Value = "BILL OVERDUE";
         title.Style.Font.Bold = true;
@@ -625,9 +888,9 @@ public class ExportBillOverdueService
         title.Style.Alignment.Indent = 1;
         sheet.Row(1).Height = 32;
 
-        sheet.Range(2, 1, 2, 10).Merge();
+        sheet.Range(2, 1, 2, overdueCols).Merge();
         var subtitle = sheet.Cell(2, 1);
-        subtitle.Value = $"{selectedGroup}  ·  Opening + Debit − Credit  ·  {fromDate:dd-MMM-yyyy} to {asOfDate:dd-MMM-yyyy}  ·  Generated {DateTime.Now:dd-MMM-yyyy HH:mm}";
+        subtitle.Value = $"{selectedGroup}  ·  Opening + Debit − Credit  ·  IC excluded  ·  {fromDate:dd-MMM-yyyy} to {asOfDate:dd-MMM-yyyy}  ·  Generated {DateTime.Now:dd-MMM-yyyy HH:mm}";
         subtitle.Style.Font.FontColor = XLColor.White;
         subtitle.Style.Font.FontSize = 10;
         subtitle.Style.Fill.BackgroundColor = headerBlue;
@@ -635,7 +898,7 @@ public class ExportBillOverdueService
         subtitle.Style.Alignment.Indent = 1;
         sheet.Row(2).Height = 20;
 
-        sheet.Range(3, 1, 3, 10).Merge();
+        sheet.Range(3, 1, 3, overdueCols).Merge();
         sheet.Cell(3, 1).Style.Fill.BackgroundColor = gold;
         sheet.Row(3).Height = 4;
 
@@ -647,26 +910,55 @@ public class ExportBillOverdueService
         WriteKpi(sheet, 5, 8, "Pending (INR)", totalPending, navy, kpiFill, 2);
 
         const int headerRow = 8;
-        var headers = new[]
-        {
-            "Company", "Customer name", "Bill no", "Bill date",
-            "Amount (INR)", "Currency", "Foreign amount", "Due date", "Overdue days", "Pending (INR)",
-        };
+        var multiGroup = selectedGroups is { Count: > 1 };
+        var headers = multiGroup
+            ? new[]
+            {
+                "Ledger group", "Company", "Customer name", "Bill no", "Bill date",
+                "Amount (INR)", "Currency", "Foreign amount", "Due date", "Overdue days", "Pending (INR)",
+            }
+            : new[]
+            {
+                "Company", "Customer name", "Bill no", "Bill date",
+                "Amount (INR)", "Currency", "Foreign amount", "Due date", "Overdue days", "Pending (INR)",
+            };
         for (var i = 0; i < headers.Length; i++)
             sheet.Cell(headerRow, i + 1).Value = headers[i];
 
-        var data = overdueRows.Select(r => new object?[]
+        var data = overdueRows.Select(r =>
         {
-            r.CompanyName,
-            string.IsNullOrWhiteSpace(r.CustomerName) ? r.LedgerName : r.CustomerName,
-            r.BillNo,
-            ParseIsoDate(r.BillDate),
-            r.BillAmount,
-            r.BillCurrency,
-            r.ForeignAmount > 0 ? r.ForeignAmount : null,
-            ParseIsoDate(r.DueDate),
-            r.OverdueDays,
-            r.PendingAmount,
+            var customer = string.IsNullOrWhiteSpace(r.CustomerName) ? r.LedgerName : r.CustomerName;
+            if (multiGroup)
+            {
+                return new object?[]
+                {
+                    r.LedgerGroup,
+                    r.CompanyName,
+                    customer,
+                    r.BillNo,
+                    ParseIsoDate(r.BillDate),
+                    r.BillAmount,
+                    r.BillCurrency,
+                    r.ForeignAmount > 0 ? r.ForeignAmount : null,
+                    ParseIsoDate(r.DueDate),
+                    r.OverdueDays,
+                    r.PendingAmount,
+                };
+            }
+
+            return new object?[]
+            {
+                r.CompanyName,
+                customer,
+                r.BillNo,
+                ParseIsoDate(r.BillDate),
+                r.BillAmount,
+                r.BillCurrency,
+                r.ForeignAmount > 0 ? r.ForeignAmount : null,
+                ParseIsoDate(r.DueDate),
+                r.OverdueDays,
+                r.PendingAmount,
+            };
         });
         if (overdueRows.Count > 0)
             sheet.Cell(headerRow + 1, 1).InsertData(data);
@@ -679,7 +971,7 @@ public class ExportBillOverdueService
             table.Theme = XLTableTheme.TableStyleMedium2;
             table.ShowAutoFilter = true;
             table.ShowTotalsRow = true;
-            table.Field("Company").TotalsRowLabel = "Total";
+            table.Field(multiGroup ? "Ledger group" : "Company").TotalsRowLabel = "Total";
             table.Field("Amount (INR)").TotalsRowFunction = XLTotalsRowFunction.Sum;
             table.Field("Foreign amount").TotalsRowFunction = XLTotalsRowFunction.Sum;
             table.Field("Pending (INR)").TotalsRowFunction = XLTotalsRowFunction.Sum;
@@ -694,30 +986,30 @@ public class ExportBillOverdueService
         headerRange.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
         sheet.Row(headerRow).Height = 22;
 
+        var amountCol = multiGroup ? 6 : 5;
+        var foreignCol = multiGroup ? 8 : 7;
+        var billDateCol = multiGroup ? 5 : 4;
+        var dueDateCol = multiGroup ? 9 : 8;
+        var overdueCol = multiGroup ? 10 : 9;
+        var pendingCol = multiGroup ? 11 : 10;
         if (overdueRows.Count > 0)
         {
-            sheet.Range(headerRow + 1, 5, lastDataRow, 5).Style.NumberFormat.Format = "#,##0.00";
-            sheet.Range(headerRow + 1, 7, lastDataRow, 7).Style.NumberFormat.Format = "#,##0.00";
-            sheet.Range(headerRow + 1, 10, lastDataRow, 10).Style.NumberFormat.Format = "#,##0.00";
-            sheet.Range(headerRow + 1, 4, lastDataRow, 4).Style.DateFormat.Format = "dd-mmm-yyyy";
-            sheet.Range(headerRow + 1, 8, lastDataRow, 8).Style.DateFormat.Format = "dd-mmm-yyyy";
-            sheet.Range(headerRow + 1, 5, lastDataRow, 5).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Right;
-            sheet.Range(headerRow + 1, 7, lastDataRow, 7).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Right;
-            sheet.Range(headerRow + 1, 9, lastDataRow, 10).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Right;
-            sheet.Range(headerRow + 1, 6, lastDataRow, 6).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-            sheet.Range(headerRow + 1, 9, lastDataRow, 9).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+            sheet.Range(headerRow + 1, amountCol, lastDataRow, amountCol).Style.NumberFormat.Format = "#,##0.00";
+            sheet.Range(headerRow + 1, foreignCol, lastDataRow, foreignCol).Style.NumberFormat.Format = "#,##0.00";
+            sheet.Range(headerRow + 1, pendingCol, lastDataRow, pendingCol).Style.NumberFormat.Format = "#,##0.00";
+            sheet.Range(headerRow + 1, billDateCol, lastDataRow, billDateCol).Style.DateFormat.Format = "dd-mmm-yyyy";
+            sheet.Range(headerRow + 1, dueDateCol, lastDataRow, dueDateCol).Style.DateFormat.Format = "dd-mmm-yyyy";
+            sheet.Range(headerRow + 1, amountCol, lastDataRow, amountCol).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Right;
+            sheet.Range(headerRow + 1, foreignCol, lastDataRow, foreignCol).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Right;
+            sheet.Range(headerRow + 1, overdueCol, lastDataRow, pendingCol).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Right;
+            sheet.Range(headerRow + 1, multiGroup ? 7 : 6, lastDataRow, multiGroup ? 7 : 6).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+            sheet.Range(headerRow + 1, overdueCol, lastDataRow, overdueCol).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
         }
 
-        sheet.Column(1).Width = 28;
-        sheet.Column(2).Width = 34;
-        sheet.Column(3).Width = 22;
-        sheet.Column(4).Width = 14;
-        sheet.Column(5).Width = 16;
-        sheet.Column(6).Width = 11;
-        sheet.Column(7).Width = 16;
-        sheet.Column(8).Width = 14;
-        sheet.Column(9).Width = 14;
-        sheet.Column(10).Width = 16;
+        for (var c = 1; c <= headers.Length; c++)
+            sheet.Column(c).Width = c <= 3 ? 28 : 14;
+        if (multiGroup) sheet.Column(1).Width = 22;
+        sheet.Column(multiGroup ? 3 : 2).Width = 34;
 
         sheet.SheetView.FreezeRows(headerRow);
         sheet.SheetView.FreezeColumns(2);
@@ -726,7 +1018,19 @@ public class ExportBillOverdueService
         sheet.PageSetup.Header.Left.AddText("Bill Overdue");
         sheet.PageSetup.Footer.Right.AddText("Page &P of &N");
 
-        WriteAgingSheet(workbook, agingUniverse, companyLabel, selectedGroup, fromDate, asOfDate, navy, headerBlue, gold, kpiFill);
+        WriteAgingSheet(
+            workbook,
+            agingUniverse,
+            companyLabel,
+            selectedGroup,
+            fromDate,
+            asOfDate,
+            navy,
+            headerBlue,
+            gold,
+            kpiFill,
+            selectedGroups,
+            agingReport);
 
         using var stream = new MemoryStream();
         workbook.SaveAs(stream);
@@ -743,17 +1047,22 @@ public class ExportBillOverdueService
         XLColor navy,
         XLColor headerBlue,
         XLColor gold,
-        XLColor kpiFill)
+        XLColor kpiFill,
+        IReadOnlyList<string>? selectedGroups = null,
+        ExportAgingReportDto? agingReport = null)
     {
-        var report = BuildAgingReport(rows, companyLabel, selectedGroup, fromDate, asOfDate);
-        var showCompany = companyLabel.Equals("All Companies", StringComparison.OrdinalIgnoreCase)
-            || companyLabel.StartsWith("G-", StringComparison.OrdinalIgnoreCase);
+        var report = agingReport ?? BuildAgingReport(rows, companyLabel, selectedGroup, fromDate, asOfDate, selectedGroups);
+        var pivot = report.PivotCompanies;
+        var showCompany = report.ShowCompanyColumn;
+        var multiGroup = (selectedGroups?.Count ?? 0) > 1 || report.Sections.Count > 1;
         var sheet = workbook.Worksheets.Add("Aging");
         sheet.Style.Font.FontName = "Calibri";
         sheet.Style.Font.FontSize = 11;
         sheet.ShowGridLines = false;
 
-        var lastCol = (showCompany ? 3 : 2) + AgingBucketLabels.Length;
+        var headers = BuildAgingExcelHeaders(report, multiGroup);
+        var lastCol = Math.Max(headers.Count, 6);
+
         sheet.Range(1, 1, 1, lastCol).Merge();
         var title = sheet.Cell(1, 1);
         title.Value = "BILL AGING";
@@ -768,7 +1077,12 @@ public class ExportBillOverdueService
 
         sheet.Range(2, 1, 2, lastCol).Merge();
         var subtitle = sheet.Cell(2, 1);
-        subtitle.Value = $"{selectedGroup}  ·  ERP aging (bill date, signed)  ·  {fromDate:dd-MMM-yyyy} to {asOfDate:dd-MMM-yyyy}  ·  Generated {DateTime.Now:dd-MMM-yyyy HH:mm}";
+        var layoutNote = pivot
+            ? "company columns pivoted"
+            : multiGroup
+                ? "group bifurcation"
+                : "ERP aging (bill date, signed)";
+        subtitle.Value = $"{selectedGroup}  ·  {layoutNote}  ·  IC excluded  ·  {fromDate:dd-MMM-yyyy} to {asOfDate:dd-MMM-yyyy}  ·  Generated {DateTime.Now:dd-MMM-yyyy HH:mm}";
         subtitle.Style.Font.FontColor = XLColor.White;
         subtitle.Style.Font.FontSize = 10;
         subtitle.Style.Fill.BackgroundColor = headerBlue;
@@ -785,52 +1099,110 @@ public class ExportBillOverdueService
         WriteKpi(sheet, 5, 5, "Customers", report.Customers.Count.ToString("N0"), navy, kpiFill, 1);
         WriteKpi(sheet, 5, 6, "Pending (INR)", report.TotalPending, navy, kpiFill, 2);
 
-        const int headerRow = 8;
-        var headers = new List<string>();
-        if (showCompany) headers.Add("Company");
-        headers.Add("Customer");
-        headers.AddRange(AgingBucketLabels.Select(AgingBucketHeading));
-        headers.Add("Total (INR)");
-
-        for (var i = 0; i < headers.Count; i++)
-            sheet.Cell(headerRow, i + 1).Value = headers[i];
-
-        var data = report.Customers.Select(c =>
+        var rowCursor = 8;
+        foreach (var section in report.Sections)
         {
-            var cells = new List<object?>();
-            if (showCompany) cells.Add(c.CompanyName);
-            cells.Add(c.CustomerName);
-            cells.AddRange(c.Amounts.Cast<object?>());
-            cells.Add(c.Total);
-            return cells.ToArray();
-        });
-        if (report.Customers.Count > 0)
-            sheet.Cell(headerRow + 1, 1).InsertData(data);
+            if (multiGroup)
+            {
+                sheet.Range(rowCursor, 1, rowCursor, lastCol).Merge();
+                var sectionTitle = sheet.Cell(rowCursor, 1);
+                sectionTitle.Value = $"{section.GroupName}  ·  {section.Customers.Count:N0} parties  ·  ₹ {section.TotalPending:#,##0.00}";
+                sectionTitle.Style.Font.Bold = true;
+                sectionTitle.Style.Font.FontColor = XLColor.White;
+                sectionTitle.Style.Fill.BackgroundColor = headerBlue;
+                sectionTitle.Style.Alignment.Indent = 1;
+                sheet.Row(rowCursor).Height = 20;
+                rowCursor++;
+            }
 
-        var lastDataRow = headerRow + Math.Max(report.Customers.Count, 1);
-        var headerRange = sheet.Range(headerRow, 1, headerRow, headers.Count);
-        headerRange.Style.Font.Bold = true;
-        headerRange.Style.Font.FontColor = XLColor.White;
-        headerRange.Style.Fill.BackgroundColor = navy;
-        headerRange.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-        sheet.Row(headerRow).Height = 22;
+            var headerRow = rowCursor;
+            for (var i = 0; i < headers.Count; i++)
+                sheet.Cell(headerRow, i + 1).Value = headers[i];
 
-        var firstAmtCol = showCompany ? 3 : 2;
-        if (report.Customers.Count > 0)
-        {
-            sheet.Range(headerRow + 1, firstAmtCol, lastDataRow, headers.Count).Style.NumberFormat.Format = "#,##0.00";
-            sheet.Range(headerRow + 1, firstAmtCol, lastDataRow, headers.Count).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Right;
+            var headerRange = sheet.Range(headerRow, 1, headerRow, headers.Count);
+            headerRange.Style.Font.Bold = true;
+            headerRange.Style.Font.FontColor = XLColor.White;
+            headerRange.Style.Fill.BackgroundColor = navy;
+            headerRange.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+            sheet.Row(headerRow).Height = 22;
+            rowCursor++;
+
+            var dataStart = rowCursor;
+            foreach (var c in section.Customers)
+            {
+                var col = 1;
+                if (multiGroup)
+                    sheet.Cell(rowCursor, col++).Value = c.GroupName;
+                if (showCompany)
+                    sheet.Cell(rowCursor, col++).Value = c.CompanyName;
+                sheet.Cell(rowCursor, col++).Value = c.CustomerName;
+                if (pivot)
+                {
+                    for (var i = 0; i < report.CompanyColumns.Count; i++)
+                        sheet.Cell(rowCursor, col++).Value = i < c.CompanyAmounts.Length ? c.CompanyAmounts[i] : 0;
+                }
+                for (var i = 0; i < c.Amounts.Length; i++)
+                    sheet.Cell(rowCursor, col++).Value = c.Amounts[i];
+                sheet.Cell(rowCursor, col).Value = c.Total;
+                rowCursor++;
+            }
+
+            var firstAmtCol = 1 + (multiGroup ? 1 : 0) + (showCompany ? 1 : 0) + 1;
+            if (section.Customers.Count > 0)
+            {
+                sheet.Range(dataStart, firstAmtCol, rowCursor - 1, headers.Count).Style.NumberFormat.Format = "#,##0.00";
+                sheet.Range(dataStart, firstAmtCol, rowCursor - 1, headers.Count).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Right;
+            }
+
+            for (var c = 1; c <= headers.Count; c++)
+                sheet.Cell(rowCursor, c).Value = "";
+            sheet.Cell(rowCursor, 1).Value = "Total";
+            var amt = firstAmtCol;
+            if (pivot)
+            {
+                for (var i = 0; i < report.CompanyColumns.Count; i++)
+                {
+                    var sum = section.Customers.Sum(c => i < c.CompanyAmounts.Length ? c.CompanyAmounts[i] : 0);
+                    sheet.Cell(rowCursor, amt++).Value = Math.Round(sum, 2, MidpointRounding.AwayFromZero);
+                }
+            }
+            for (var i = 0; i < section.Buckets.Count; i++)
+                sheet.Cell(rowCursor, amt++).Value = section.Buckets[i].PendingAmount;
+            sheet.Cell(rowCursor, amt).Value = section.TotalPending;
+            sheet.Range(rowCursor, 1, rowCursor, headers.Count).Style.Font.Bold = true;
+            sheet.Range(rowCursor, 1, rowCursor, headers.Count).Style.Fill.BackgroundColor = XLColor.FromHtml("#E8F1F8");
+            sheet.Range(rowCursor, firstAmtCol, rowCursor, headers.Count).Style.NumberFormat.Format = "#,##0.00";
+            rowCursor += 2;
         }
 
-        sheet.Column(1).Width = showCompany ? 28 : 36;
-        if (showCompany) sheet.Column(2).Width = 34;
-        for (var c = firstAmtCol; c <= headers.Count; c++)
+        sheet.Column(1).Width = 28;
+        var customerCol = 1 + (multiGroup ? 1 : 0) + (showCompany ? 1 : 0);
+        sheet.Column(customerCol).Width = 34;
+        for (var c = 1; c <= headers.Count; c++)
+        {
+            if (c == customerCol) continue;
+            if (c == 1 && multiGroup) { sheet.Column(c).Width = 22; continue; }
+            if (showCompany && c == 1 + (multiGroup ? 1 : 0)) { sheet.Column(c).Width = 26; continue; }
             sheet.Column(c).Width = 14;
+        }
 
-        sheet.SheetView.FreezeRows(headerRow);
-        sheet.SheetView.FreezeColumns(showCompany ? 2 : 1);
+        sheet.SheetView.FreezeRows(8);
+        sheet.SheetView.FreezeColumns(Math.Min(customerCol, 2));
         sheet.PageSetup.PageOrientation = XLPageOrientation.Landscape;
         sheet.PageSetup.FitToPages(1, 0);
+    }
+
+    private static List<string> BuildAgingExcelHeaders(ExportAgingReportDto report, bool multiGroup)
+    {
+        var headers = new List<string>();
+        if (multiGroup) headers.Add("Ledger group");
+        if (report.ShowCompanyColumn) headers.Add("Company");
+        headers.Add("Customer");
+        if (report.PivotCompanies)
+            headers.AddRange(report.CompanyColumns);
+        headers.AddRange(AgingBucketLabels.Select(AgingBucketHeading));
+        headers.Add("Total (INR)");
+        return headers;
     }
 
     private static void WriteKpi(
@@ -1014,12 +1386,15 @@ public class ExportBillOverdueService
         if (factories.Count == 0)
             return new List<ExportBillOverdueItemDto>();
 
-        // Keep the ERP outstanding universe (incl. IC). Overdue grid strips IC at read time.
+        // Keep the ERP outstanding universe (incl. IC). Overdue/aging strip IC at read time.
         var fxTask = GetFxRatesAsync(asOfDate);
         var rowsTask = QueryAllSelectedAsync(asOfDate, selectedGroups, companyFilter);
-        await Task.WhenAll(fxTask, rowsTask);
+        var mapTask = LoadLedgerGroupLookupAsync(selectedGroups);
+        await Task.WhenAll(fxTask, rowsTask, mapTask);
         var fx = await fxTask;
         var rows = await rowsTask;
+        var groupMap = await mapTask;
+        StampLedgerGroups(rows, selectedGroups, groupMap);
 
         return rows
             .Select(r => ApplyForeignAmount(r, fx))
@@ -1027,6 +1402,93 @@ public class ExportBillOverdueService
             .ThenBy(r => r.LedgerName, StringComparer.OrdinalIgnoreCase)
             .ThenBy(r => r.BillNo, StringComparer.OrdinalIgnoreCase)
             .ToList();
+    }
+
+    private static void StampLedgerGroups(
+        List<ExportBillOverdueItemDto> rows,
+        IReadOnlyList<string> selectedGroups,
+        IReadOnlyDictionary<string, string> groupMap)
+    {
+        if (rows.Count == 0) return;
+        if (selectedGroups.Count == 1)
+        {
+            var only = selectedGroups[0];
+            foreach (var row in rows)
+                row.LedgerGroup = only;
+            return;
+        }
+
+        var fallback = selectedGroups.FirstOrDefault() ?? DefaultGroupName;
+        foreach (var row in rows)
+        {
+            if (groupMap.TryGetValue(IcKey(row.CompanyName, row.LedgerName), out var g) &&
+                !string.IsNullOrWhiteSpace(g))
+                row.LedgerGroup = g;
+            else
+                row.LedgerGroup = fallback;
+        }
+    }
+
+    private async Task<Dictionary<string, string>> LoadLedgerGroupLookupAsync(IReadOnlyList<string> selectedGroups)
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (selectedGroups.Count <= 1)
+            return map;
+
+        using var connection = _database.CreateConnection();
+        var hits = await connection.QueryAsync<(string CompanyName, string LedgerName, string LedgerGroup)>(
+            @"
+SELECT
+    LTRIM(RTRIM(companyname)) AS CompanyName,
+    LTRIM(RTRIM(ledgername)) AS LedgerName,
+    CASE
+        WHEN expensehead IN @Groups THEN expensehead
+        WHEN expensegrouphead IN @Groups THEN expensegrouphead
+        WHEN b IN @Groups THEN b
+        WHEN c IN @Groups THEN c
+        WHEN d IN @Groups THEN d
+        WHEN e IN @Groups THEN e
+        WHEN f IN @Groups THEN f
+        WHEN g IN @Groups THEN g
+    END AS LedgerGroup
+FROM vw_ledgergrouping WITH (NOLOCK)
+WHERE expensehead IN @Groups
+   OR expensegrouphead IN @Groups
+   OR b IN @Groups
+   OR c IN @Groups
+   OR d IN @Groups
+   OR e IN @Groups
+   OR f IN @Groups
+   OR g IN @Groups",
+            new { Groups = selectedGroups.ToArray() },
+            commandTimeout: 60);
+
+        // Prefer earlier group in the user's selected order when a ledger matches more than one.
+        var order = selectedGroups
+            .Select((g, i) => (g, i))
+            .ToDictionary(x => x.g, x => x.i, StringComparer.OrdinalIgnoreCase);
+
+        foreach (var hit in hits)
+        {
+            if (string.IsNullOrWhiteSpace(hit.CompanyName) ||
+                string.IsNullOrWhiteSpace(hit.LedgerName) ||
+                string.IsNullOrWhiteSpace(hit.LedgerGroup))
+                continue;
+
+            var key = IcKey(hit.CompanyName, hit.LedgerName);
+            if (!map.TryGetValue(key, out var existing))
+            {
+                map[key] = hit.LedgerGroup.Trim();
+                continue;
+            }
+
+            var existingRank = order.TryGetValue(existing, out var er) ? er : int.MaxValue;
+            var nextRank = order.TryGetValue(hit.LedgerGroup.Trim(), out var nr) ? nr : int.MaxValue;
+            if (nextRank < existingRank)
+                map[key] = hit.LedgerGroup.Trim();
+        }
+
+        return map;
     }
 
     private async Task<IReadOnlyList<FactoryRow>> GetFactoryRowsAsync()
@@ -1408,6 +1870,7 @@ public class ExportBillOverdueItemDto
     public string CompanyName { get; set; } = "";
     public string LedgerName { get; set; } = "";
     public string CustomerName { get; set; } = "";
+    public string LedgerGroup { get; set; } = "";
     public string BillNo { get; set; } = "";
     public string BillDate { get; set; } = "";
     public double BillAmount { get; set; }
@@ -1441,11 +1904,22 @@ public class ExportAgingBucketDto
 
 public class ExportAgingCustomerDto
 {
+    public string GroupName { get; set; } = "";
     public string CompanyName { get; set; } = "";
     public string CustomerName { get; set; } = "";
+    public double[] CompanyAmounts { get; set; } = Array.Empty<double>();
     public double[] Amounts { get; set; } = Array.Empty<double>();
     public double Total { get; set; }
     public int BillCount { get; set; }
+}
+
+public class ExportAgingSectionDto
+{
+    public string GroupName { get; set; } = "";
+    public double TotalPending { get; set; }
+    public int TotalBills { get; set; }
+    public List<ExportAgingBucketDto> Buckets { get; set; } = new();
+    public List<ExportAgingCustomerDto> Customers { get; set; } = new();
 }
 
 public class ExportAgingReportDto
@@ -1458,4 +1932,8 @@ public class ExportAgingReportDto
     public int TotalBills { get; set; }
     public List<ExportAgingBucketDto> Buckets { get; set; } = new();
     public List<ExportAgingCustomerDto> Customers { get; set; } = new();
+    public List<string> CompanyColumns { get; set; } = new();
+    public bool PivotCompanies { get; set; }
+    public bool ShowCompanyColumn { get; set; }
+    public List<ExportAgingSectionDto> Sections { get; set; } = new();
 }

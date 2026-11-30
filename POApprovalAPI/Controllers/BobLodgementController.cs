@@ -16,10 +16,17 @@ public class BobLodgementController : ControllerBase
 
     [HttpPost("parse-excel")]
     [RequestSizeLimit(40_000_000)]
-    public async Task<IActionResult> ParseExcel(IFormFile? file, CancellationToken ct = default)
+    [RequestFormLimits(MultipartBodyLengthLimit = 40_000_000)]
+    public async Task<IActionResult> ParseExcel([FromForm] IFormFile? file, CancellationToken ct = default)
     {
         try
         {
+            // Some browsers/proxies send the field as "File" / "excel" / first form file.
+            file ??= Request.Form.Files.GetFile("file")
+                     ?? Request.Form.Files.GetFile("File")
+                     ?? Request.Form.Files.GetFile("excel")
+                     ?? Request.Form.Files.FirstOrDefault();
+
             if (file == null || file.Length == 0)
                 return BadRequest(new { message = "Upload the Container Dispatch / finance Excel (.xlsx)." });
             var name = file.FileName ?? "";
@@ -39,11 +46,12 @@ public class BobLodgementController : ControllerBase
         }
         catch (Exception ex)
         {
+            var detail = ex.InnerException?.Message ?? ex.Message;
             return StatusCode(500, new
             {
-                message = string.IsNullOrWhiteSpace(ex.Message)
+                message = string.IsNullOrWhiteSpace(detail)
                     ? "Unable to read this Excel."
-                    : $"Unable to read this Excel: {ex.Message}",
+                    : $"Unable to read this Excel: {detail}",
             });
         }
     }

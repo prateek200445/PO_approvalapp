@@ -30,7 +30,7 @@ public sealed class BobLodgementService
         XLWorkbook book;
         try
         {
-            book = new XLWorkbook(stream);
+            book = OpenWorkbook(stream);
         }
         catch (Exception ex)
         {
@@ -144,6 +144,30 @@ public sealed class BobLodgementService
     private static int HeaderScore(Dictionary<string, int> trial) =>
         new[] { "invoiceNo", "buyerName", "shippingBillNo", "amount", "currency", "blNo", "companyName" }
             .Count(trial.ContainsKey);
+
+    /// <summary>
+    /// ClosedXML can fail on some browser MemoryStreams; fall back to a fresh byte buffer.
+    /// </summary>
+    private static XLWorkbook OpenWorkbook(Stream stream)
+    {
+        if (stream.CanSeek)
+            stream.Position = 0;
+
+        try
+        {
+            return new XLWorkbook(stream);
+        }
+        catch
+        {
+            if (stream.CanSeek)
+                stream.Position = 0;
+
+            using var buffer = new MemoryStream();
+            stream.CopyTo(buffer);
+            // Own a new stream — do not dispose the buffer XLWorkbook will read from.
+            return new XLWorkbook(new MemoryStream(buffer.ToArray()));
+        }
+    }
 
     public BobLodgementDraft BuildDraftFromExcel(string companyId, BobLodgementExcelRow row)
     {
