@@ -27,6 +27,7 @@ import {
   type ExportOverdueView,
 } from "@/lib/export-bill-overdue-api";
 import { ExportAgingReportView } from "@/components/export/ExportAgingReport";
+import { MultiSelect } from "@/components/MultiSelect";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -189,8 +190,9 @@ function PaginationBar({
 
 function ExportBillOverduePage() {
   const queryClient = useQueryClient();
-  const [company, setCompany] = useState("All Companies");
+  const [companyValues, setCompanyValues] = useState<string[]>([]);
   const [groupName, setGroupName] = useState(DEFAULT_EXPORT_GROUP);
+  const company = companyValues.length === 0 ? "All Companies" : companyValues.join(",");
   const [dateFromInput, setDateFromInput] = useState(() => financialYearStartIso(todayIso()));
   const [dateFrom, setDateFrom] = useState(() => financialYearStartIso(todayIso()));
   const [asOfInput, setAsOfInput] = useState(todayIso);
@@ -228,6 +230,14 @@ function ExportBillOverduePage() {
     () => companyOptions.filter((o) => o.kind === "company"),
     [companyOptions],
   );
+  /** Company multi-select: groups first (enabled), then individual units. */
+  const companyMultiOptions = useMemo(
+    () => [
+      ...groupOptions.map((o) => ({ value: o.value, label: o.label })),
+      ...factoryOptions.map((o) => ({ value: o.value, label: o.label })),
+    ],
+    [groupOptions, factoryOptions],
+  );
   const groups = useMemo(
     () => (groupList?.length ? groupList : [DEFAULT_EXPORT_GROUP]),
     [groupList],
@@ -246,17 +256,25 @@ function ExportBillOverduePage() {
   );
   const companyLabel = useMemo(() => {
     if (isAllCompanies(company)) return "All Companies";
-    return companyOptions.find((o) => o.value === company)?.label || company.replace(/^G-/i, "");
-  }, [company, companyOptions]);
-  const showCompanyColumn = isAllCompanies(company) || isCompanyGroup(company);
+    const labels = companyValues
+      .map((v) => companyOptions.find((o) => o.value === v)?.label || v.replace(/^G-/i, ""))
+      .filter(Boolean);
+    if (labels.length === 0) return "All Companies";
+    if (labels.length === 1) return labels[0];
+    return `${labels.length} selected`;
+  }, [company, companyValues, companyOptions]);
+  const showCompanyColumn =
+    isAllCompanies(company) || isCompanyGroup(company) || companyValues.length > 1;
 
   useEffect(() => {
     if (!companyPayload) return;
-    if (isAllCompanies(company)) return;
-    if (companyOptions.some((o) => o.value === company)) return;
-    setCompany("All Companies");
+    if (companyValues.length === 0) return;
+    const allowed = new Set(companyOptions.map((o) => o.value));
+    const next = companyValues.filter((v) => allowed.has(v));
+    if (next.length === companyValues.length) return;
+    setCompanyValues(next);
     setPage(1);
-  }, [companyPayload, company, companyOptions]);
+  }, [companyPayload, companyOptions, companyValues]);
 
   useEffect(() => {
     if (!groupList?.length) return;
@@ -516,51 +534,41 @@ function ExportBillOverduePage() {
           aria-label="Bill overdue and aging filters"
         >
           <div className="min-w-0 space-y-1">
-            <Label htmlFor="export-company" className="text-xs">Company</Label>
-            <select
-              id="export-company"
-              value={company}
-              disabled={companiesLoading}
-              onChange={(e) => {
-                setCompany(e.target.value || "All Companies");
+            <Label className="text-xs">Company</Label>
+            <MultiSelect
+              options={companyMultiOptions}
+              values={companyValues}
+              onChange={(next) => {
+                setCompanyValues(next);
                 setPage(1);
               }}
-              className="h-9 w-full rounded-md border border-border bg-background px-3 text-sm outline-none focus:border-ring focus:ring-2 focus:ring-ring/20 disabled:opacity-50"
-            >
-              <option value="All Companies">
-                {companiesLoading ? "Loading…" : "All Companies"}
-              </option>
-              {groupOptions.length > 0 ? (
-                <optgroup label="Groups">
-                  {groupOptions.map((o) => (
-                    <option key={o.value} value={o.value}>
-                      {o.label}
-                    </option>
-                  ))}
-                </optgroup>
-              ) : null}
-              {factoryOptions.length > 0 ? (
-                <optgroup label="Companies">
-                  {factoryOptions.map((o) => (
-                    <option key={o.value} value={o.value}>
-                      {o.label}
-                    </option>
-                  ))}
-                </optgroup>
-              ) : null}
-            </select>
+              placeholder={companiesLoading ? "Loading…" : "All companies / groups"}
+              disabled={companiesLoading}
+              searchPlaceholder="Search company or group…"
+              selectAllLabel="All companies / groups"
+              emptyText={
+                groupOptions.length === 0
+                  ? "No companies loaded"
+                  : "No match — try another name"
+              }
+            />
+            <p className="text-[10px] text-muted-foreground">
+              Groups and individual companies are both selectable
+              {groupOptions.length > 0 ? ` (${groupOptions.length} groups)` : ""}.
+            </p>
           </div>
           <div className="min-w-0 space-y-1">
             <Label htmlFor="export-group" className="text-xs">Group Name</Label>
             <Select
               value={groupName}
+              disabled={groupsLoading}
               onValueChange={(v) => {
                 setGroupName(v);
                 setPage(1);
               }}
             >
               <SelectTrigger id="export-group" className="h-9 w-full bg-background text-sm">
-                <SelectValue placeholder="Select group" />
+                <SelectValue placeholder={groupsLoading ? "Loading…" : "Select debtor / creditor group"} />
               </SelectTrigger>
               <SelectContent className="max-h-[50vh]">
                 {debtorGroups.length > 0 ? (

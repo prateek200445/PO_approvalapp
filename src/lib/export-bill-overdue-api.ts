@@ -307,8 +307,13 @@ export function isAllCompanies(company: string): boolean {
   );
 }
 
+/** True when selection is a company-group token (G-…) or includes one among multi-select. */
 export function isCompanyGroup(company: string): boolean {
-  return company.trim().toUpperCase().startsWith("G-");
+  return company
+    .split(",")
+    .map((t) => t.trim())
+    .filter(Boolean)
+    .some((t) => t.toUpperCase().startsWith("G-"));
 }
 
 async function downloadExportFile(
