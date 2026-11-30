@@ -64,7 +64,7 @@ public sealed class ExportBillAgingPdfDocument : IDocument
                 row.RelativeItem().PaddingLeft(8).AlignMiddle().Column(c =>
                 {
                     c.Item().Text("HCP Plastene Bulkpack Ltd").FontColor(Colors.White).Bold().FontSize(13);
-                    c.Item().Text("Export Bill Outstanding Aging").FontColor(Colors.White).FontSize(10);
+                    c.Item().Text("Bill Outstanding Aging").FontColor(Colors.White).FontSize(10);
                 });
                 row.ConstantItem(180).AlignRight().AlignMiddle().Column(c =>
                 {

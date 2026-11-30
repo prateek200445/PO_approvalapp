@@ -30,7 +30,7 @@ public class ExportBillOverdueController : ControllerBase
     }
 
     /// <summary>
-    /// Export-relevant outstanding group names only (not the full ERP catalog).
+    /// Debtor and creditor outstanding groups (domestic, overseas, services, etc.).
     /// </summary>
     [HttpGet("groups")]
     public async Task<IActionResult> GetGroups()

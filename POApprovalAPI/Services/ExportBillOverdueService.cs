@@ -91,10 +91,30 @@ public class ExportBillOverdueService
         return options;
     }
 
+    /// <summary>
+    /// Preferred debtor / creditor sub-groups (ERP G4 under Sundry Debtors / Trade Creditors).
+    /// Always offered in the UI even if a name is briefly missing from the outstanding catalog.
+    /// </summary>
+    private static readonly string[] PreferredPartyGroups =
+    [
+        "Debtors-Domestic",
+        "Debtors-Overseas",
+        "Debtors-Legal Cases",
+        "Creditors-RM",
+        "Creditors - Stores & Consumables",
+        "Creditors - Packing Materials",
+        "Creditors - Capital Goods",
+        "Creditors-Services",
+        "Creditors-All Others",
+        "Creditors-Cha/Transportation",
+        "Creditors-Credit Cards",
+        "Creditors-Overseas (Other Then RM)",
+    ];
+
     public async Task<IReadOnlyList<string>> GetGroupsAsync()
     {
-        // Only export-relevant outstanding groups — never dump the full ERP group catalog to the UI.
-        const string key = "export-bill-overdue-groups-v2-export-only";
+        // Debtor + creditor outstanding groups (domestic, overseas, services, etc.).
+        const string key = "export-bill-overdue-groups-v3-debtor-creditor";
         if (_cache.TryGetValue(key, out IReadOnlyList<string>? cached) && cached is not null)
             return cached;
 
@@ -108,35 +128,54 @@ public class ExportBillOverdueService
         var filtered = rows
             .Where(n => !string.IsNullOrWhiteSpace(n))
             .Select(n => n.Trim())
-            .Where(IsExportReceivableGroup)
+            .Where(IsPartyOutstandingGroup)
             .Distinct(StringComparer.OrdinalIgnoreCase)
-            .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        if (!filtered.Any(g => g.Equals(DefaultGroupName, StringComparison.OrdinalIgnoreCase)))
-            filtered.Insert(0, DefaultGroupName);
+        foreach (var preferred in PreferredPartyGroups)
+        {
+            if (!filtered.Any(g => g.Equals(preferred, StringComparison.OrdinalIgnoreCase)))
+                filtered.Add(preferred);
+        }
+
+        filtered = filtered
+            .OrderBy(GroupSortKey)
+            .ThenBy(n => n, StringComparer.OrdinalIgnoreCase)
+            .ToList();
 
         _cache.Set(key, (IReadOnlyList<string>)filtered, MetaCacheTtl);
         return filtered;
     }
 
     /// <summary>
-    /// Keep only overseas / export debtor-style groups for the Export Bill Overdue UI.
+    /// Debtors (domestic / overseas / legal) and creditors (RM, services, packing, …).
     /// </summary>
-    private static bool IsExportReceivableGroup(string name)
+    private static bool IsPartyOutstandingGroup(string name)
     {
         var n = name.Trim();
-        if (n.Equals(DefaultGroupName, StringComparison.OrdinalIgnoreCase))
+        if (n.Length == 0)
+            return false;
+
+        if (PreferredPartyGroups.Any(p => p.Equals(n, StringComparison.OrdinalIgnoreCase)))
             return true;
 
         var lower = n.ToLowerInvariant();
-        var isDebtor = lower.Contains("debtor");
-        var isOverseasOrExport =
-            lower.Contains("overseas") ||
-            lower.Contains("export") ||
-            lower.Contains("foreign");
+        // Inventory / stock ageing names sometimes share "aging" wording — exclude those.
+        if (lower.Contains("stock") || lower.Contains("inventory") || lower.Contains("item subgroup"))
+            return false;
 
-        return isDebtor && isOverseasOrExport;
+        return lower.Contains("debtor") || lower.Contains("creditor");
+    }
+
+    private static int GroupSortKey(string name)
+    {
+        var lower = name.ToLowerInvariant();
+        if (lower.Contains("debtor") && lower.Contains("domestic")) return 0;
+        if (lower.Contains("debtor") && lower.Contains("overseas")) return 1;
+        if (lower.Contains("debtor")) return 2;
+        if (lower.Contains("creditor") && lower.Contains("service")) return 10;
+        if (lower.Contains("creditor")) return 11;
+        return 50;
     }
 
     /// <summary>
@@ -158,7 +197,7 @@ public class ExportBillOverdueService
         string? search = null)
     {
         var selectedGroup = string.IsNullOrWhiteSpace(groupName) ? DefaultGroupName : groupName.Trim();
-        if (!IsExportReceivableGroup(selectedGroup))
+        if (!IsPartyOutstandingGroup(selectedGroup))
             selectedGroup = DefaultGroupName;
         page = Math.Max(1, page);
         pageSize = Math.Clamp(pageSize, 1, MaxPageSize);
@@ -219,7 +258,7 @@ public class ExportBillOverdueService
         DateTime? dateFrom = null)
     {
         var selectedGroup = string.IsNullOrWhiteSpace(groupName) ? DefaultGroupName : groupName.Trim();
-        if (!IsExportReceivableGroup(selectedGroup))
+        if (!IsPartyOutstandingGroup(selectedGroup))
             selectedGroup = DefaultGroupName;
 
         var companyLabel = string.IsNullOrWhiteSpace(company) ? "All Companies" : company.Trim();
@@ -431,7 +470,7 @@ public class ExportBillOverdueService
         DateTime? dateFrom = null)
     {
         var selectedGroup = string.IsNullOrWhiteSpace(groupName) ? DefaultGroupName : groupName.Trim();
-        if (!IsExportReceivableGroup(selectedGroup))
+        if (!IsPartyOutstandingGroup(selectedGroup))
             selectedGroup = DefaultGroupName;
 
         var companyLabel = string.IsNullOrWhiteSpace(company) ? "All Companies" : company.Trim();
@@ -485,7 +524,7 @@ public class ExportBillOverdueService
         string? groupName)
     {
         var selectedGroup = string.IsNullOrWhiteSpace(groupName) ? DefaultGroupName : groupName.Trim();
-        if (!IsExportReceivableGroup(selectedGroup))
+        if (!IsPartyOutstandingGroup(selectedGroup))
             selectedGroup = DefaultGroupName;
         var companyLabel = string.IsNullOrWhiteSpace(company) ? "All Companies" : company.Trim();
         var asOfDate = asOf.Date;
@@ -531,7 +570,7 @@ public class ExportBillOverdueService
 
         sheet.Range(1, 1, 1, 10).Merge();
         var title = sheet.Cell(1, 1);
-        title.Value = "EXPORT BILL OVERDUE";
+        title.Value = "BILL OVERDUE";
         title.Style.Font.Bold = true;
         title.Style.Font.FontSize = 20;
         title.Style.Font.FontColor = XLColor.White;
@@ -543,7 +582,7 @@ public class ExportBillOverdueService
 
         sheet.Range(2, 1, 2, 10).Merge();
         var subtitle = sheet.Cell(2, 1);
-        subtitle.Value = $"Overseas receivables  ·  Opening + Debit − Credit  ·  {fromDate:dd-MMM-yyyy} to {asOfDate:dd-MMM-yyyy}  ·  Generated {DateTime.Now:dd-MMM-yyyy HH:mm}";
+        subtitle.Value = $"{selectedGroup}  ·  Opening + Debit − Credit  ·  {fromDate:dd-MMM-yyyy} to {asOfDate:dd-MMM-yyyy}  ·  Generated {DateTime.Now:dd-MMM-yyyy HH:mm}";
         subtitle.Style.Font.FontColor = XLColor.White;
         subtitle.Style.Font.FontSize = 10;
         subtitle.Style.Fill.BackgroundColor = headerBlue;
@@ -639,7 +678,7 @@ public class ExportBillOverdueService
         sheet.SheetView.FreezeColumns(2);
         sheet.PageSetup.PageOrientation = XLPageOrientation.Landscape;
         sheet.PageSetup.FitToPages(1, 0);
-        sheet.PageSetup.Header.Left.AddText("Export Bill Overdue");
+        sheet.PageSetup.Header.Left.AddText("Bill Overdue");
         sheet.PageSetup.Footer.Right.AddText("Page &P of &N");
 
         WriteAgingSheet(workbook, agingUniverse, companyLabel, selectedGroup, fromDate, asOfDate, navy, headerBlue, gold, kpiFill);
@@ -672,7 +711,7 @@ public class ExportBillOverdueService
         var lastCol = (showCompany ? 3 : 2) + AgingBucketLabels.Length;
         sheet.Range(1, 1, 1, lastCol).Merge();
         var title = sheet.Cell(1, 1);
-        title.Value = "EXPORT BILL AGING";
+        title.Value = "BILL AGING";
         title.Style.Font.Bold = true;
         title.Style.Font.FontSize = 20;
         title.Style.Font.FontColor = XLColor.White;
@@ -684,7 +723,7 @@ public class ExportBillOverdueService
 
         sheet.Range(2, 1, 2, lastCol).Merge();
         var subtitle = sheet.Cell(2, 1);
-        subtitle.Value = $"ERP aging (bill date, signed)  ·  Opening + Debit − Credit  ·  {fromDate:dd-MMM-yyyy} to {asOfDate:dd-MMM-yyyy}  ·  Generated {DateTime.Now:dd-MMM-yyyy HH:mm}";
+        subtitle.Value = $"{selectedGroup}  ·  ERP aging (bill date, signed)  ·  {fromDate:dd-MMM-yyyy} to {asOfDate:dd-MMM-yyyy}  ·  Generated {DateTime.Now:dd-MMM-yyyy HH:mm}";
         subtitle.Style.Font.FontColor = XLColor.White;
         subtitle.Style.Font.FontSize = 10;
         subtitle.Style.Fill.BackgroundColor = headerBlue;

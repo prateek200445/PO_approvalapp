@@ -34,7 +34,9 @@ import { Label } from "@/components/ui/label";
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
@@ -47,7 +49,7 @@ import {
 } from "@/components/ui/table";
 
 export const Route = createFileRoute("/_app/export-bill-overdue")({
-  head: () => ({ meta: [{ title: "Export Bill Overdue — PO Portal" }] }),
+  head: () => ({ meta: [{ title: "Bill Overdue / Aging — PO Portal" }] }),
   component: ExportBillOverduePage,
 });
 
@@ -230,6 +232,18 @@ function ExportBillOverduePage() {
     () => (groupList?.length ? groupList : [DEFAULT_EXPORT_GROUP]),
     [groupList],
   );
+  const debtorGroups = useMemo(
+    () => groups.filter((g) => /debtor/i.test(g)),
+    [groups],
+  );
+  const creditorGroups = useMemo(
+    () => groups.filter((g) => /creditor/i.test(g)),
+    [groups],
+  );
+  const otherGroups = useMemo(
+    () => groups.filter((g) => !/debtor|creditor/i.test(g)),
+    [groups],
+  );
   const companyLabel = useMemo(() => {
     if (isAllCompanies(company)) return "All Companies";
     return companyOptions.find((o) => o.value === company)?.label || company.replace(/^G-/i, "");
@@ -381,7 +395,7 @@ function ExportBillOverduePage() {
   const emptyMessage = filtersReady
     ? search
       ? `No overdue bills match “${search}”`
-      : "No overdue export bills for this filter"
+      : "No overdue bills for this filter"
     : "Loading filters…";
 
   const canExport =
@@ -492,13 +506,13 @@ function ExportBillOverduePage() {
       <div className="relative z-20 flex shrink-0 flex-col gap-2 rounded-2xl border border-border bg-card p-2.5 shadow-soft sm:p-3">
         <div className="flex flex-col gap-2 @[40rem]:flex-row @[40rem]:items-center @[40rem]:justify-between">
           <h1 className="text-[clamp(1.05rem,2.6cqi,1.4rem)] font-semibold tracking-tight">
-            Export Bill Overdue
+            Bill Overdue / Aging
           </h1>
           {exportButton}
         </div>
         <section
           className="grid grid-cols-1 gap-2 @[28rem]:grid-cols-2 @[56rem]:grid-cols-3 @[80rem]:grid-cols-[minmax(0,1.3fr)_minmax(0,1.1fr)_minmax(9rem,11rem)_minmax(9rem,11rem)_minmax(12rem,auto)]"
-          aria-label="Export bill overdue filters"
+          aria-label="Bill overdue and aging filters"
         >
           <div className="min-w-0 space-y-1">
             <Label htmlFor="export-company" className="text-xs">Company</Label>
@@ -548,11 +562,36 @@ function ExportBillOverduePage() {
                 <SelectValue placeholder="Select group" />
               </SelectTrigger>
               <SelectContent className="max-h-[50vh]">
-                {groups.map((g, index) => (
-                  <SelectItem key={`${index}-${g}`} value={g} className="text-sm">
-                    {g}
-                  </SelectItem>
-                ))}
+                {debtorGroups.length > 0 ? (
+                  <SelectGroup>
+                    <SelectLabel>Debtors</SelectLabel>
+                    {debtorGroups.map((g, index) => (
+                      <SelectItem key={`d-${index}-${g}`} value={g} className="text-sm">
+                        {g}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                ) : null}
+                {creditorGroups.length > 0 ? (
+                  <SelectGroup>
+                    <SelectLabel>Creditors</SelectLabel>
+                    {creditorGroups.map((g, index) => (
+                      <SelectItem key={`c-${index}-${g}`} value={g} className="text-sm">
+                        {g}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                ) : null}
+                {otherGroups.length > 0 ? (
+                  <SelectGroup>
+                    <SelectLabel>Other</SelectLabel>
+                    {otherGroups.map((g, index) => (
+                      <SelectItem key={`o-${index}-${g}`} value={g} className="text-sm">
+                        {g}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                ) : null}
               </SelectContent>
             </Select>
           </div>
