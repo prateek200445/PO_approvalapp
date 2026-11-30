@@ -78,7 +78,7 @@ export async function parseBobLodgementExcel(file: File): Promise<BobLodgementEx
     method: "POST",
     body,
   });
-  if (!response.ok) throw new Error(await readError(response, "Failed to read Excel"));
+  if (!response.ok) throw new Error(await readError(response, "Unable to read this Excel"));
   return response.json();
 }
 

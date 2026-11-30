@@ -27,94 +27,123 @@ public sealed class BobLodgementService
 
     public BobLodgementExcelParseResult ParseExcel(Stream stream, string? fileName = null)
     {
-        using var book = new XLWorkbook(stream);
-        var sheet = book.Worksheets.FirstOrDefault(w => w.RowsUsed().Any())
-            ?? throw new ArgumentException("Excel has no used worksheets.");
-
-        var used = sheet.RangeUsed()
-            ?? throw new ArgumentException("Excel sheet is empty.");
-        var firstRow = used.FirstRow().RowNumber();
-        var lastRow = used.LastRow().RowNumber();
-        var firstCol = used.FirstColumn().ColumnNumber();
-        var lastCol = used.LastColumn().ColumnNumber();
-
-        var headerRow = firstRow;
-        Dictionary<string, int>? map = null;
-        for (var r = firstRow; r <= Math.Min(firstRow + 20, lastRow); r++)
+        XLWorkbook book;
+        try
         {
-            var trial = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            for (var c = firstCol; c <= lastCol; c++)
-            {
-                var header = CellText(sheet.Cell(r, c));
-                if (string.IsNullOrWhiteSpace(header)) continue;
-                var key = MatchHeader(header);
-                if (key != null && !trial.ContainsKey(key))
-                    trial[key] = c;
-            }
-            // Need at least a few lodgement-useful columns
-            var score = new[] { "invoiceNo", "buyerName", "shippingBillNo", "amount", "currency", "blNo", "companyName" }
-                .Count(k => trial.ContainsKey(k));
-            if (score >= 2)
-            {
-                headerRow = r;
-                map = trial;
-                break;
-            }
+            book = new XLWorkbook(stream);
         }
-
-        if (map == null || map.Count == 0)
+        catch (Exception ex)
+        {
             throw new ArgumentException(
-                "Could not detect header row. Include columns like Invoice No, Buyer, Shipping Bill, Amount, Currency, B/L, Port.");
-
-        var rows = new List<BobLodgementExcelRow>();
-        for (var r = headerRow + 1; r <= lastRow; r++)
-        {
-            string Get(string key) => map.TryGetValue(key, out var col) ? CellText(sheet.Cell(r, col)) : "";
-            var invoiceNo = Get("invoiceNo");
-            var buyer = Get("buyerName");
-            var sb = Get("shippingBillNo");
-            var amountRaw = Get("amount");
-            if (string.IsNullOrWhiteSpace(invoiceNo) && string.IsNullOrWhiteSpace(buyer) &&
-                string.IsNullOrWhiteSpace(sb) && string.IsNullOrWhiteSpace(amountRaw))
-                continue;
-
-            var amount = ParseAmount(amountRaw);
-
-            rows.Add(new BobLodgementExcelRow
-            {
-                RowNumber = r,
-                CompanyName = Get("companyName"),
-                InvoiceNo = invoiceNo,
-                InvoiceDate = NormalizeDateText(Get("invoiceDate")),
-                BuyerName = buyer,
-                BuyerAddress = Get("buyerAddress"),
-                BuyerCountry = Get("buyerCountry"),
-                Currency = NormalizeCurrency(Get("currency")),
-                Amount = amount,
-                AmountWords = Get("amountWords"),
-                ShippingBillNo = sb,
-                ShippingBillDate = NormalizeDateText(Get("shippingBillDate")),
-                BlNo = Get("blNo"),
-                BlDate = NormalizeDateText(Get("blDate")),
-                PortOfLoading = Prefer(Get("portOfLoading"), PortName(Get("portCode"))),
-                PortOfDestination = Get("portOfDestination"),
-                PortCode = Get("portCode"),
-                HsCode = Get("hsCode"),
-                Goods = Get("goods"),
-                TermsOfPayment = Get("termsOfPayment"),
-                UsanceDays = Get("usanceDays"),
-            });
+                "Unable to read this Excel. Use .xlsx/.xlsm (not .xls), and make sure the file is not password-protected or corrupt.",
+                ex);
         }
 
-        return new BobLodgementExcelParseResult
+        using (book)
         {
-            FileName = fileName ?? "",
-            SheetName = sheet.Name,
-            HeaderRow = headerRow,
-            MappedColumns = map.ToDictionary(kv => kv.Key, kv => sheet.Cell(headerRow, kv.Value).GetString().Trim()),
-            Rows = rows,
-        };
+            // Score every sheet — cover pages with Company+Amount can outrank a first blank/used sheet.
+            IXLWorksheet? sheet = null;
+            Dictionary<string, int>? map = null;
+            var headerRow = 1;
+            var lastRow = 1;
+            var bestScore = -1;
+
+            foreach (var candidate in book.Worksheets)
+            {
+                var used = candidate.RangeUsed();
+                if (used is null) continue;
+
+                var firstRow = used.FirstRow().RowNumber();
+                var sheetLastRow = used.LastRow().RowNumber();
+                var firstCol = used.FirstColumn().ColumnNumber();
+                var lastCol = used.LastColumn().ColumnNumber();
+
+                for (var r = firstRow; r <= Math.Min(firstRow + 30, sheetLastRow); r++)
+                {
+                    var trial = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                    for (var c = firstCol; c <= lastCol; c++)
+                    {
+                        var header = CellText(candidate.Cell(r, c));
+                        if (string.IsNullOrWhiteSpace(header)) continue;
+                        var key = MatchHeader(header);
+                        if (key != null && !trial.ContainsKey(key))
+                            trial[key] = c;
+                    }
+
+                    var score = HeaderScore(trial);
+                    if (score > bestScore)
+                    {
+                        bestScore = score;
+                        sheet = candidate;
+                        map = trial;
+                        headerRow = r;
+                        lastRow = sheetLastRow;
+                    }
+                }
+            }
+
+            if (sheet is null || map is null || bestScore < 2)
+                throw new ArgumentException(
+                    "Could not detect header row. Include columns like Invoice No, Buyer / Party, Shipping Bill / SB No, Amount, Currency, B/L, Port.");
+
+            var rows = new List<BobLodgementExcelRow>();
+            for (var r = headerRow + 1; r <= lastRow; r++)
+            {
+                string Get(string key) => map.TryGetValue(key, out var col) ? CellText(sheet.Cell(r, col)) : "";
+                var invoiceNo = Get("invoiceNo");
+                var buyer = Get("buyerName");
+                var sb = Get("shippingBillNo");
+                var amountRaw = Get("amount");
+                if (string.IsNullOrWhiteSpace(invoiceNo) && string.IsNullOrWhiteSpace(buyer) &&
+                    string.IsNullOrWhiteSpace(sb) && string.IsNullOrWhiteSpace(amountRaw))
+                    continue;
+
+                var amount = ParseAmount(amountRaw);
+
+                rows.Add(new BobLodgementExcelRow
+                {
+                    RowNumber = r,
+                    CompanyName = Get("companyName"),
+                    InvoiceNo = invoiceNo,
+                    InvoiceDate = NormalizeDateText(Get("invoiceDate")),
+                    BuyerName = buyer,
+                    BuyerAddress = Get("buyerAddress"),
+                    BuyerCountry = Get("buyerCountry"),
+                    Currency = NormalizeCurrency(Get("currency")),
+                    Amount = amount,
+                    AmountWords = Get("amountWords"),
+                    ShippingBillNo = sb,
+                    ShippingBillDate = NormalizeDateText(Get("shippingBillDate")),
+                    BlNo = Get("blNo"),
+                    BlDate = NormalizeDateText(Get("blDate")),
+                    PortOfLoading = Prefer(Get("portOfLoading"), PortName(Get("portCode"))),
+                    PortOfDestination = Get("portOfDestination"),
+                    PortCode = Get("portCode"),
+                    HsCode = Get("hsCode"),
+                    Goods = Get("goods"),
+                    TermsOfPayment = Get("termsOfPayment"),
+                    UsanceDays = Get("usanceDays"),
+                });
+            }
+
+            if (rows.Count == 0)
+                throw new ArgumentException(
+                    "Excel headers were found but no data rows. Check the dispatch / finance sheet has invoice or shipping-bill lines.");
+
+            return new BobLodgementExcelParseResult
+            {
+                FileName = fileName ?? "",
+                SheetName = sheet.Name,
+                HeaderRow = headerRow,
+                MappedColumns = map.ToDictionary(kv => kv.Key, kv => CellText(sheet.Cell(headerRow, kv.Value))),
+                Rows = rows,
+            };
+        }
     }
+
+    private static int HeaderScore(Dictionary<string, int> trial) =>
+        new[] { "invoiceNo", "buyerName", "shippingBillNo", "amount", "currency", "blNo", "companyName" }
+            .Count(trial.ContainsKey);
 
     public BobLodgementDraft BuildDraftFromExcel(string companyId, BobLodgementExcelRow row)
     {
@@ -712,15 +741,19 @@ public sealed class BobLodgementService
         // Skip INR / receipt amount columns so FC invoice amount wins.
         if (Has("amount") && (Has("inr") || Has("rupee") || Has("receipt") || Has("recpt") || Has("rcpt")))
             return null;
+        // Avoid bare "value" — Excel error cells normalize to "value" (#VALUE!).
         if (Has("amount") || Has("invoicevalue") || Has("invamount") || Has("fob") || Has("billamount")
-            || Has("commercialamount") || n is "value" or "invvalue" or "amt" or "invoiceamt")
+            || Has("commercialamount") || Has("fcvalue") || n is "invvalue" or "amt" or "invoiceamt" or "fcvalue")
             return "amount";
         if (Has("invoice") || n is "invno" or "inv" or "commercialinvoice") return "invoiceNo";
         if (Has("buyer") && (Has("address") || Has("addr"))) return "buyerAddress";
         if (Has("buyer") && Has("country")) return "buyerCountry";
-        if (Has("buyer") || Has("customer") || Has("consignee") || n is "drawee") return "buyerName";
+        if (Has("buyer") || Has("customer") || Has("consignee") || Has("party") || n is "drawee" or "partyname")
+            return "buyerName";
         if ((Has("shipping") && Has("bill") && Has("date")) || Has("sbdate") || Has("shippingbdte")) return "shippingBillDate";
-        if ((Has("shipping") && Has("bill")) || n is "sbno" or "sb" or "edf" or "shippingbillno") return "shippingBillNo";
+        if ((Has("shipping") && Has("bill")) || n is "sbno" or "sb" or "edf" or "shippingbillno" or "sbnumber"
+            || n.StartsWith("sb", StringComparison.Ordinal))
+            return "shippingBillNo";
         // Avoid "Payment Due Days from BL Date" matching as blDate.
         if (n is "bldate" or "billofladingdate" || (Has("bl") && Has("date") && !Has("due") && !Has("payment") && !Has("day")))
             return "blDate";

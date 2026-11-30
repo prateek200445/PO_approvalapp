@@ -25,7 +25,7 @@ public class BobLodgementController : ControllerBase
             var name = file.FileName ?? "";
             if (!name.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase) &&
                 !name.EndsWith(".xlsm", StringComparison.OrdinalIgnoreCase))
-                return BadRequest(new { message = "Upload an Excel file (.xlsx)." });
+                return BadRequest(new { message = "Unable to read this Excel — upload .xlsx or .xlsm (not .xls or CSV)." });
 
             await using var stream = file.OpenReadStream();
             using var ms = new MemoryStream();
@@ -39,7 +39,12 @@ public class BobLodgementController : ControllerBase
         }
         catch (Exception ex)
         {
-            return StatusCode(500, new { message = ex.Message });
+            return StatusCode(500, new
+            {
+                message = string.IsNullOrWhiteSpace(ex.Message)
+                    ? "Unable to read this Excel."
+                    : $"Unable to read this Excel: {ex.Message}",
+            });
         }
     }
 
