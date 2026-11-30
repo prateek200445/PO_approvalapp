@@ -334,8 +334,8 @@ function ExportBillOverduePage() {
       bypassCacheRef.current = false;
       return data;
     },
-    // Prefetch both views so switching Overdue ↔ Aging reuses the same warm universe.
-    enabled: filtersReady,
+    // Load the active view first so the UI paints sooner; the other view reuses the warm cache.
+    enabled: filtersReady && view === "overdue",
     staleTime: 60 * 60_000,
     gcTime: 4 * 60 * 60_000,
     retry: 1,
@@ -357,13 +357,71 @@ function ExportBillOverduePage() {
       bypassCacheRef.current = false;
       return data;
     },
-    enabled: filtersReady,
+    enabled: filtersReady && view === "aging",
     staleTime: 60 * 60_000,
     gcTime: 4 * 60 * 60_000,
     retry: 1,
     placeholderData: keepPreviousData,
     refetchOnWindowFocus: false,
   });
+
+  // After the active report lands, warm the other tab in the background (same SQL universe).
+  useEffect(() => {
+    if (!filtersReady) return;
+    if (view === "overdue" && !overdueQuery.data) return;
+    if (view === "aging" && !agingQuery.data) return;
+    const idle = window.setTimeout(() => {
+      if (view === "overdue") {
+        void queryClient.prefetchQuery({
+          queryKey: ["export-bill-aging", "erp-v6-signed", company, groupName, dateFrom, asOf, refreshToken],
+          queryFn: () =>
+            getExportBillAging({ company, groupName, dateFrom, asOf }),
+          staleTime: 60 * 60_000,
+        });
+      } else {
+        void queryClient.prefetchQuery({
+          queryKey: [
+            "export-bill-overdue",
+            "erp-v3",
+            company,
+            groupName,
+            dateFrom,
+            asOf,
+            search,
+            page,
+            pageSize,
+            refreshToken,
+          ],
+          queryFn: () =>
+            getExportBillOverdue({
+              company,
+              groupName,
+              dateFrom,
+              asOf,
+              search,
+              page,
+              pageSize,
+            }),
+          staleTime: 60 * 60_000,
+        });
+      }
+    }, 250);
+    return () => window.clearTimeout(idle);
+  }, [
+    filtersReady,
+    view,
+    overdueQuery.data,
+    agingQuery.data,
+    company,
+    groupName,
+    dateFrom,
+    asOf,
+    search,
+    page,
+    pageSize,
+    refreshToken,
+    queryClient,
+  ]);
 
   const items = overdueQuery.data?.items ?? [];
   const totalCount = overdueQuery.data?.totalCount ?? 0;

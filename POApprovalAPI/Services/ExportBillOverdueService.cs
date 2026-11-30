@@ -449,10 +449,10 @@ public class ExportBillOverdueService
     }
 
     private static string UniverseCacheKey(DateTime asOfDate, string selectedGroup) =>
-        $"export-bill-overdue-v28|{asOfDate:yyyy-MM-dd}|{selectedGroup}";
+        $"export-bill-overdue-v29|{asOfDate:yyyy-MM-dd}|{selectedGroup}";
 
     private static string MergedUniverseCacheKey(DateTime asOfDate, IReadOnlyList<string> groups) =>
-        $"export-bill-overdue-v28-merge|{asOfDate:yyyy-MM-dd}|{string.Join("|", groups)}";
+        $"export-bill-overdue-v29-merge|{asOfDate:yyyy-MM-dd}|{string.Join("|", groups)}";
 
     private static string AgingReportCacheKey(string universeKey, string companyLabel, DateTime fromDate) =>
         $"{universeKey}|aging-signed-v1|{companyLabel}|{fromDate:yyyy-MM-dd}";
@@ -571,54 +571,11 @@ public class ExportBillOverdueService
         IReadOnlyList<string> groups,
         string companyLabel)
     {
-        if (groups.Count == 1)
-        {
-            var g = groups[0];
-            return await GetOrLoadRowsAsync(UniverseCacheKey(asOfDate, g), asOfDate, g, companyLabel);
-        }
-
-        var mergeKey = $"{MergedUniverseCacheKey(asOfDate, groups)}|co|{companyLabel}";
-        if (_cache.TryGetValue(mergeKey, out List<ExportBillOverdueItemDto>? cached) && cached is not null)
-            return cached;
-
-        var gate = LoadLocks.GetOrAdd(mergeKey, _ => new SemaphoreSlim(1, 1));
-        await gate.WaitAsync();
-        try
-        {
-            if (_cache.TryGetValue(mergeKey, out cached) && cached is not null)
-                return cached;
-
-            // Load each ledger group in parallel (reuses per-group cache).
-            var parts = await Task.WhenAll(groups.Select(g =>
-                GetOrLoadRowsAsync(UniverseCacheKey(asOfDate, g), asOfDate, g, companyLabel)));
-            var merged = MergeBillRows(parts.SelectMany(p => p));
-            _cache.Set(mergeKey, merged, CacheTtl);
-            return merged;
-        }
-        finally
-        {
-            gate.Release();
-        }
-    }
-
-    private static List<ExportBillOverdueItemDto> MergeBillRows(IEnumerable<ExportBillOverdueItemDto> rows)
-    {
-        var map = new Dictionary<string, ExportBillOverdueItemDto>(StringComparer.OrdinalIgnoreCase);
-        foreach (var row in rows)
-        {
-            var key = $"{row.CompanyName}\u001f{row.LedgerName}\u001f{row.BillNo}";
-            if (!map.TryGetValue(key, out var existing) ||
-                Math.Abs(row.PendingAmount) > Math.Abs(existing.PendingAmount))
-            {
-                map[key] = row;
-            }
-        }
-
-        return map.Values
-            .OrderByDescending(r => r.OverdueDays)
-            .ThenBy(r => r.LedgerName, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(r => r.BillNo, StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        // One SQL for one or many ledger groups (Domestic+Overseas together = one round-trip).
+        var scopeKey = groups.Count == 1
+            ? UniverseCacheKey(asOfDate, groups[0])
+            : MergedUniverseCacheKey(asOfDate, groups);
+        return await GetOrLoadRowsAsync(scopeKey, asOfDate, groups, companyLabel);
     }
 
     private static string DisplayCompanyLabel(string companyLabel) =>
@@ -979,7 +936,7 @@ public class ExportBillOverdueService
     private async Task<List<ExportBillOverdueItemDto>> GetOrLoadRowsAsync(
         string universeKey,
         DateTime asOfDate,
-        string selectedGroup,
+        IReadOnlyList<string> selectedGroups,
         string companyLabel)
     {
         // Prefer filtering a warm all-companies universe (instant company switch).
@@ -1020,7 +977,7 @@ public class ExportBillOverdueService
                 companyFilter = names;
             }
 
-            var loaded = await LoadAllRowsAsync(asOfDate, selectedGroup, companyFilter);
+            var loaded = await LoadAllRowsAsync(asOfDate, selectedGroups, companyFilter);
             _cache.Set(scopedKey, loaded, new MemoryCacheEntryOptions
             {
                 AbsoluteExpirationRelativeToNow = CacheTtl,
@@ -1050,7 +1007,7 @@ public class ExportBillOverdueService
 
     private async Task<List<ExportBillOverdueItemDto>> LoadAllRowsAsync(
         DateTime asOfDate,
-        string selectedGroup,
+        IReadOnlyList<string> selectedGroups,
         IReadOnlyList<string>? companyFilter)
     {
         var factories = await GetFactoryRowsAsync();
@@ -1059,7 +1016,7 @@ public class ExportBillOverdueService
 
         // Keep the ERP outstanding universe (incl. IC). Overdue grid strips IC at read time.
         var fxTask = GetFxRatesAsync(asOfDate);
-        var rowsTask = QueryAllSelectedAsync(asOfDate, selectedGroup, companyFilter);
+        var rowsTask = QueryAllSelectedAsync(asOfDate, selectedGroups, companyFilter);
         await Task.WhenAll(fxTask, rowsTask);
         var fx = await fxTask;
         var rows = await rowsTask;
@@ -1146,26 +1103,31 @@ public class ExportBillOverdueService
 
     private async Task<List<ExportBillOverdueItemDto>> QueryAllSelectedAsync(
         DateTime asOf,
-        string groupName,
+        IReadOnlyList<string> groupNames,
         IReadOnlyList<string>? companyFilter)
     {
         using var connection = _database.CreateConnection();
-        return await QueryCompaniesFastAsync(connection, asOf, groupName, companyFilter);
+        return await QueryCompaniesFastAsync(connection, asOf, groupNames, companyFilter);
     }
 
     /// <summary>
     /// ERP FrmReceivable BindGrid against SQL:
     /// pending = SUM(amount) per bill (Opening + Debit − Credit).
-    /// accountbills is grouped so the join cannot duplicate rows.
-    /// Optional companyFilter scopes SQL to one company/group for much faster cold loads.
+    /// One round-trip for one or many ledger groups (Domestic|Overseas together).
+    /// Optional companyFilter scopes SQL to selected companies for faster cold loads.
     /// </summary>
     private static async Task<List<ExportBillOverdueItemDto>> QueryCompaniesFastAsync(
         SqlConnection connection,
         DateTime asOf,
-        string groupName,
+        IReadOnlyList<string> groupNames,
         IReadOnlyList<string>? companyFilter)
     {
-        var filterByGroup = !string.IsNullOrWhiteSpace(groupName);
+        var groups = groupNames
+            .Where(g => !string.IsNullOrWhiteSpace(g))
+            .Select(g => g.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        var filterByGroup = groups.Length > 0;
         var filterByCompany = companyFilter is { Count: > 0 };
 
         var groupRestrict = filterByGroup
@@ -1175,7 +1137,14 @@ public class ExportBillOverdueService
                 LTRIM(RTRIM(ledgername)) AS ledgername,
                 LTRIM(RTRIM(companyname)) AS companyname
             FROM vw_ledgergrouping WITH (NOLOCK)
-            WHERE @GroupName IN (expensehead, expensegrouphead, b, c, d, e, f, g)
+            WHERE expensehead IN @Groups
+               OR expensegrouphead IN @Groups
+               OR b IN @Groups
+               OR c IN @Groups
+               OR d IN @Groups
+               OR e IN @Groups
+               OR f IN @Groups
+               OR g IN @Groups
         ) grp
             ON grp.ledgername = LTRIM(RTRIM(v1.ledgername))
            AND grp.companyname = LTRIM(RTRIM(v1.CompanyName))"
@@ -1258,7 +1227,7 @@ FROM (
             new
             {
                 AsOf = asOf,
-                GroupName = groupName,
+                Groups = filterByGroup ? groups : new[] { DefaultGroupName },
                 Companies = filterByCompany ? companyFilter!.ToArray() : Array.Empty<string>(),
             },
             commandTimeout: CommandTimeoutSeconds);
