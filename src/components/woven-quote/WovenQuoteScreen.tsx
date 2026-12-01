@@ -147,6 +147,7 @@ export function WovenQuoteScreen() {
 const PAGE_SIZE = 100;
 
 type QuoteFilters = {
+  search: string;
   sector: string;
   customer: string;
   ourRef: string;
@@ -162,7 +163,15 @@ type QuoteFilters = {
   maxPrice: string;
 };
 
-const emptyQuoteFilters = (): QuoteFilters => ({
+function todayIso() {
+  const now = new Date();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${now.getFullYear()}-${month}-${day}`;
+}
+
+const defaultQuoteFilters = (): QuoteFilters => ({
+  search: "",
   sector: "",
   customer: "",
   ourRef: "",
@@ -170,8 +179,8 @@ const emptyQuoteFilters = (): QuoteFilters => ({
   productType: "",
   terms: "",
   currency: "",
-  from: "",
-  to: "",
+  from: "2020-04-01",
+  to: todayIso(),
   minWeight: "",
   maxWeight: "",
   minPrice: "",
@@ -189,8 +198,8 @@ function QuoteList({
   onTabChange: (tab: "saved" | "drafts") => void;
   onOpen: (id: number) => void;
 }) {
-  const [filters, setFilters] = useState<QuoteFilters>(emptyQuoteFilters);
-  const [applied, setApplied] = useState<QuoteFilters>(emptyQuoteFilters);
+  const [filters, setFilters] = useState<QuoteFilters>(defaultQuoteFilters);
+  const [applied, setApplied] = useState<QuoteFilters>(defaultQuoteFilters);
   const [dateOrder, setDateOrder] = useState<"desc" | "asc">("desc");
   const [page, setPage] = useState(1);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(() => new Set());
@@ -284,7 +293,18 @@ function QuoteList({
           <TabsTrigger value="drafts">Drafts</TabsTrigger>
         </TabsList>
       </Tabs>
-      <div className="grid gap-3 md:grid-cols-4">
+      <form
+        className="grid gap-3 md:grid-cols-4"
+        onSubmit={(event) => {
+          event.preventDefault();
+          setApplied(filters);
+          setPage(1);
+          setSelectedIds(new Set());
+        }}
+      >
+        <div className="md:col-span-4">
+          <Field label="Search" value={filters.search} onChange={(value) => setFilter("search", value)} placeholder="Customer, our reference, customer reference, or any other detail" />
+        </div>
         <Select label="Sector" value={filters.sector} onChange={(value) => setFilter("sector", value)} options={["", "Export", "Domestic"]} />
         <ComboboxField label="Customer" value={filters.customer} onChange={(value) => setFilter("customer", value)} options={customerOptions} placeholder="All customers" />
         <Field label="Our reference" value={filters.ourRef} onChange={(value) => setFilter("ourRef", value)} />
@@ -306,10 +326,10 @@ function QuoteList({
         <Field label="Minimum price" type="number" value={filters.minPrice} onChange={(value) => setFilter("minPrice", value)} />
         <Field label="Maximum price" type="number" value={filters.maxPrice} onChange={(value) => setFilter("maxPrice", value)} />
         <div className="flex items-end gap-2 md:col-span-2">
-          <Button onClick={() => { setApplied(filters); setPage(1); setSelectedIds(new Set()); }}>Apply filters</Button>
-          <Button variant="outline" onClick={() => { const empty = emptyQuoteFilters(); setFilters(empty); setApplied(empty); setPage(1); setSelectedIds(new Set()); }}>Clear</Button>
+          <Button type="submit">Apply filters</Button>
+          <Button type="button" variant="outline" onClick={() => { const next = defaultQuoteFilters(); setFilters(next); setApplied(next); setPage(1); setSelectedIds(new Set()); }}>Clear</Button>
         </div>
-      </div>
+      </form>
       <div className="flex flex-wrap items-center gap-2">
         <Button variant="outline" disabled={selectedIds.size === 0 || previewing} onClick={() => void previewSelected()}>
           {previewing ? <Loader2 className="animate-spin" /> : <Eye />}
@@ -1468,11 +1488,11 @@ function Summary({ label, value }: { label: string; value: string }) {
   );
 }
 
-function Field({ label, value, onChange, type = "text" }: { label: string; value: string; onChange: (value: string) => void; type?: string }) {
+function Field({ label, value, onChange, type = "text", placeholder }: { label: string; value: string; onChange: (value: string) => void; type?: string; placeholder?: string }) {
   return (
     <label className="space-y-1 text-xs">
       <span className="text-muted-foreground">{label}</span>
-      <Input type={type} value={value} onChange={(e) => onChange(e.target.value)} />
+      <Input type={type} value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />
     </label>
   );
 }
