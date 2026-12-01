@@ -27,6 +27,7 @@ import {
   type ExportOverdueView,
 } from "@/lib/export-bill-overdue-api";
 import { ExportAgingReportView } from "@/components/export/ExportAgingReport";
+import { MultiSelect } from "@/components/MultiSelect";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -47,7 +48,7 @@ import {
 } from "@/components/ui/table";
 
 export const Route = createFileRoute("/_app/export-bill-overdue")({
-  head: () => ({ meta: [{ title: "Export Bill Overdue — PO Portal" }] }),
+  head: () => ({ meta: [{ title: "Bill Overdue / Aging — PO Portal" }] }),
   component: ExportBillOverduePage,
 });
 
@@ -187,8 +188,10 @@ function PaginationBar({
 
 function ExportBillOverduePage() {
   const queryClient = useQueryClient();
-  const [company, setCompany] = useState("All Companies");
-  const [groupName, setGroupName] = useState(DEFAULT_EXPORT_GROUP);
+  const [companyValues, setCompanyValues] = useState<string[]>([]);
+  const [groupValues, setGroupValues] = useState<string[]>([DEFAULT_EXPORT_GROUP]);
+  const company = companyValues.length === 0 ? "All Companies" : companyValues.join(",");
+  const groupName = groupValues.length === 0 ? DEFAULT_EXPORT_GROUP : groupValues.join("|");
   const [dateFromInput, setDateFromInput] = useState(() => financialYearStartIso(todayIso()));
   const [dateFrom, setDateFrom] = useState(() => financialYearStartIso(todayIso()));
   const [asOfInput, setAsOfInput] = useState(todayIso);
@@ -226,33 +229,59 @@ function ExportBillOverduePage() {
     () => companyOptions.filter((o) => o.kind === "company"),
     [companyOptions],
   );
+  /** Company multi-select: groups first (enabled), then individual units. */
+  const companyMultiOptions = useMemo(
+    () => [
+      ...groupOptions.map((o) => ({ value: o.value, label: o.label })),
+      ...factoryOptions.map((o) => ({ value: o.value, label: o.label })),
+    ],
+    [groupOptions, factoryOptions],
+  );
   const groups = useMemo(
     () => (groupList?.length ? groupList : [DEFAULT_EXPORT_GROUP]),
     [groupList],
   );
+  const ledgerGroupOptions = useMemo(
+    () => groups.map((g) => ({ value: g, label: g })),
+    [groups],
+  );
   const companyLabel = useMemo(() => {
     if (isAllCompanies(company)) return "All Companies";
-    return companyOptions.find((o) => o.value === company)?.label || company.replace(/^G-/i, "");
-  }, [company, companyOptions]);
-  const showCompanyColumn = isAllCompanies(company) || isCompanyGroup(company);
+    const labels = companyValues
+      .map((v) => companyOptions.find((o) => o.value === v)?.label || v.replace(/^G-/i, ""))
+      .filter(Boolean);
+    if (labels.length === 0) return "All Companies";
+    if (labels.length === 1) return labels[0];
+    return `${labels.length} selected`;
+  }, [company, companyValues, companyOptions]);
+  const showCompanyColumn =
+    isAllCompanies(company) || isCompanyGroup(company) || companyValues.length > 1;
 
   useEffect(() => {
     if (!companyPayload) return;
-    if (isAllCompanies(company)) return;
-    if (companyOptions.some((o) => o.value === company)) return;
-    setCompany("All Companies");
+    if (companyValues.length === 0) return;
+    const allowed = new Set(companyOptions.map((o) => o.value));
+    const next = companyValues.filter((v) => allowed.has(v));
+    if (next.length === companyValues.length) return;
+    setCompanyValues(next);
     setPage(1);
-  }, [companyPayload, company, companyOptions]);
+  }, [companyPayload, companyOptions, companyValues]);
 
   useEffect(() => {
     if (!groupList?.length) return;
-    if (groupList.some((g) => g.toLowerCase() === groupName.toLowerCase())) return;
-    const preferred =
-      groupList.find((g) => g.toLowerCase() === DEFAULT_EXPORT_GROUP.toLowerCase()) ||
-      groupList[0];
-    setGroupName(preferred);
+    const allowed = new Set(groupList.map((g) => g.toLowerCase()));
+    const next = groupValues.filter((g) => allowed.has(g.toLowerCase()));
+    if (next.length === groupValues.length && next.length > 0) return;
+    if (next.length > 0) {
+      setGroupValues(next);
+    } else {
+      const preferred =
+        groupList.find((g) => g.toLowerCase() === DEFAULT_EXPORT_GROUP.toLowerCase()) ||
+        groupList[0];
+      setGroupValues([preferred]);
+    }
     setPage(1);
-  }, [groupList, groupName]);
+  }, [groupList, groupValues]);
 
   // Debounce From / To so calendar changes don't spam ERP.
   useEffect(() => {
@@ -305,6 +334,7 @@ function ExportBillOverduePage() {
       bypassCacheRef.current = false;
       return data;
     },
+    // Load the active view first so the UI paints sooner; the other view reuses the warm cache.
     enabled: filtersReady && view === "overdue",
     staleTime: 60 * 60_000,
     gcTime: 4 * 60 * 60_000,
@@ -314,7 +344,7 @@ function ExportBillOverduePage() {
   });
 
   const agingQuery = useQuery({
-    queryKey: ["export-bill-aging", "erp-v6-signed", company, groupName, dateFrom, asOf, refreshToken],
+    queryKey: ["export-bill-aging", "erp-v9-debit-debtors", company, groupName, dateFrom, asOf, refreshToken],
     queryFn: async () => {
       const refresh = bypassCacheRef.current;
       const data = await getExportBillAging({
@@ -334,6 +364,64 @@ function ExportBillOverduePage() {
     placeholderData: keepPreviousData,
     refetchOnWindowFocus: false,
   });
+
+  // After the active report lands, warm the other tab in the background (same SQL universe).
+  useEffect(() => {
+    if (!filtersReady) return;
+    if (view === "overdue" && !overdueQuery.data) return;
+    if (view === "aging" && !agingQuery.data) return;
+    const idle = window.setTimeout(() => {
+      if (view === "overdue") {
+        void queryClient.prefetchQuery({
+          queryKey: ["export-bill-aging", "erp-v9-debit-debtors", company, groupName, dateFrom, asOf, refreshToken],
+          queryFn: () =>
+            getExportBillAging({ company, groupName, dateFrom, asOf }),
+          staleTime: 60 * 60_000,
+        });
+      } else {
+        void queryClient.prefetchQuery({
+          queryKey: [
+            "export-bill-overdue",
+            "erp-v3",
+            company,
+            groupName,
+            dateFrom,
+            asOf,
+            search,
+            page,
+            pageSize,
+            refreshToken,
+          ],
+          queryFn: () =>
+            getExportBillOverdue({
+              company,
+              groupName,
+              dateFrom,
+              asOf,
+              search,
+              page,
+              pageSize,
+            }),
+          staleTime: 60 * 60_000,
+        });
+      }
+    }, 250);
+    return () => window.clearTimeout(idle);
+  }, [
+    filtersReady,
+    view,
+    overdueQuery.data,
+    agingQuery.data,
+    company,
+    groupName,
+    dateFrom,
+    asOf,
+    search,
+    page,
+    pageSize,
+    refreshToken,
+    queryClient,
+  ]);
 
   const items = overdueQuery.data?.items ?? [];
   const totalCount = overdueQuery.data?.totalCount ?? 0;
@@ -381,7 +469,7 @@ function ExportBillOverduePage() {
   const emptyMessage = filtersReady
     ? search
       ? `No overdue bills match “${search}”`
-      : "No overdue export bills for this filter"
+      : "No overdue bills for this filter"
     : "Loading filters…";
 
   const canExport =
@@ -492,69 +580,56 @@ function ExportBillOverduePage() {
       <div className="relative z-20 flex shrink-0 flex-col gap-2 rounded-2xl border border-border bg-card p-2.5 shadow-soft sm:p-3">
         <div className="flex flex-col gap-2 @[40rem]:flex-row @[40rem]:items-center @[40rem]:justify-between">
           <h1 className="text-[clamp(1.05rem,2.6cqi,1.4rem)] font-semibold tracking-tight">
-            Export Bill Overdue
+            Bill Overdue / Aging
           </h1>
           {exportButton}
         </div>
         <section
           className="grid grid-cols-1 gap-2 @[28rem]:grid-cols-2 @[56rem]:grid-cols-3 @[80rem]:grid-cols-[minmax(0,1.3fr)_minmax(0,1.1fr)_minmax(9rem,11rem)_minmax(9rem,11rem)_minmax(12rem,auto)]"
-          aria-label="Export bill overdue filters"
+          aria-label="Bill overdue and aging filters"
         >
           <div className="min-w-0 space-y-1">
-            <Label htmlFor="export-company" className="text-xs">Company</Label>
-            <select
-              id="export-company"
-              value={company}
-              disabled={companiesLoading}
-              onChange={(e) => {
-                setCompany(e.target.value || "All Companies");
+            <Label className="text-xs">Company</Label>
+            <MultiSelect
+              options={companyMultiOptions}
+              values={companyValues}
+              onChange={(next) => {
+                setCompanyValues(next);
                 setPage(1);
               }}
-              className="h-9 w-full rounded-md border border-border bg-background px-3 text-sm outline-none focus:border-ring focus:ring-2 focus:ring-ring/20 disabled:opacity-50"
-            >
-              <option value="All Companies">
-                {companiesLoading ? "Loading…" : "All Companies"}
-              </option>
-              {groupOptions.length > 0 ? (
-                <optgroup label="Groups">
-                  {groupOptions.map((o) => (
-                    <option key={o.value} value={o.value}>
-                      {o.label}
-                    </option>
-                  ))}
-                </optgroup>
-              ) : null}
-              {factoryOptions.length > 0 ? (
-                <optgroup label="Companies">
-                  {factoryOptions.map((o) => (
-                    <option key={o.value} value={o.value}>
-                      {o.label}
-                    </option>
-                  ))}
-                </optgroup>
-              ) : null}
-            </select>
+              placeholder={companiesLoading ? "Loading…" : "All companies / groups"}
+              disabled={companiesLoading}
+              searchPlaceholder="Search company or group…"
+              selectAllLabel="All companies / groups"
+              emptyText={
+                groupOptions.length === 0
+                  ? "No companies loaded"
+                  : "No match — try another name"
+              }
+            />
+            <p className="text-[10px] text-muted-foreground">
+              Groups and individual companies are both selectable
+              {groupOptions.length > 0 ? ` (${groupOptions.length} groups)` : ""}.
+            </p>
           </div>
           <div className="min-w-0 space-y-1">
-            <Label htmlFor="export-group" className="text-xs">Group Name</Label>
-            <Select
-              value={groupName}
-              onValueChange={(v) => {
-                setGroupName(v);
+            <Label className="text-xs">Group Name</Label>
+            <MultiSelect
+              options={ledgerGroupOptions}
+              values={groupValues}
+              onChange={(next) => {
+                setGroupValues(next.length > 0 ? next : [DEFAULT_EXPORT_GROUP]);
                 setPage(1);
               }}
-            >
-              <SelectTrigger id="export-group" className="h-9 w-full bg-background text-sm">
-                <SelectValue placeholder="Select group" />
-              </SelectTrigger>
-              <SelectContent className="max-h-[50vh]">
-                {groups.map((g, index) => (
-                  <SelectItem key={`${index}-${g}`} value={g} className="text-sm">
-                    {g}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+              placeholder={groupsLoading ? "Loading…" : "Select debtor / creditor groups"}
+              disabled={groupsLoading}
+              searchPlaceholder="Search Domestic, Overseas, Services…"
+              selectAllLabel="All ledger groups"
+              emptyText="No ledger groups loaded"
+            />
+            <p className="text-[10px] text-muted-foreground">
+              Select multiple (e.g. Domestic + Overseas) to view them together.
+            </p>
           </div>
           <div className="min-w-0 space-y-1">
             <Label htmlFor="export-from" className="text-xs">From date</Label>

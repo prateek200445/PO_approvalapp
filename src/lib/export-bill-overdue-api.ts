@@ -47,11 +47,21 @@ export interface ExportAgingBucket {
 }
 
 export interface ExportAgingCustomer {
+  groupName: string;
   companyName: string;
   customerName: string;
+  companyAmounts: number[];
   amounts: number[];
   total: number;
   billCount: number;
+}
+
+export interface ExportAgingSection {
+  groupName: string;
+  totalPending: number;
+  totalBills: number;
+  buckets: ExportAgingBucket[];
+  customers: ExportAgingCustomer[];
 }
 
 export interface ExportAgingReport {
@@ -63,6 +73,10 @@ export interface ExportAgingReport {
   totalBills: number;
   buckets: ExportAgingBucket[];
   customers: ExportAgingCustomer[];
+  companyColumns: string[];
+  pivotCompanies: boolean;
+  showCompanyColumn: boolean;
+  sections: ExportAgingSection[];
 }
 
 function getExportApiUrl(path: string): string {
@@ -237,6 +251,56 @@ export async function getExportBillAging(filters: {
 
   const bucketsRaw = (payload.buckets ?? payload.Buckets ?? []) as Array<Record<string, unknown>>;
   const customersRaw = (payload.customers ?? payload.Customers ?? []) as Array<Record<string, unknown>>;
+  const companyColumnsRaw = (payload.companyColumns ?? payload.CompanyColumns ?? []) as unknown[];
+  const sectionsRaw = (payload.sections ?? payload.Sections ?? []) as Array<Record<string, unknown>>;
+
+  const mapBucket = (b: Record<string, unknown>, i: number): ExportAgingBucket => ({
+    key: str(b.key ?? b.Key) || `b${i}`,
+    label: str(b.label ?? b.Label),
+    pendingAmount: num(b.pendingAmount ?? b.PendingAmount),
+    billCount: num(b.billCount ?? b.BillCount),
+  });
+
+  const mapCustomer = (c: Record<string, unknown>): ExportAgingCustomer => {
+    const amountsRaw = (c.amounts ?? c.Amounts ?? []) as unknown[];
+    const companyAmountsRaw = (c.companyAmounts ?? c.CompanyAmounts ?? []) as unknown[];
+    return {
+      groupName: str(c.groupName ?? c.GroupName),
+      companyName: str(c.companyName ?? c.CompanyName),
+      customerName: str(c.customerName ?? c.CustomerName),
+      companyAmounts: companyAmountsRaw.map((n) => num(n)),
+      amounts: amountsRaw.map((n) => num(n)),
+      total: num(c.total ?? c.Total),
+      billCount: num(c.billCount ?? c.BillCount),
+    };
+  };
+
+  const buckets = bucketsRaw.map(mapBucket);
+  const customers = customersRaw.map(mapCustomer);
+  const companyColumns = companyColumnsRaw.map((c) => str(c)).filter(Boolean);
+  const sections: ExportAgingSection[] =
+    sectionsRaw.length > 0
+      ? sectionsRaw.map((s) => {
+          const sectionBuckets = ((s.buckets ?? s.Buckets ?? []) as Array<Record<string, unknown>>).map(mapBucket);
+          const sectionCustomers = ((s.customers ?? s.Customers ?? []) as Array<Record<string, unknown>>).map(mapCustomer);
+          return {
+            groupName: str(s.groupName ?? s.GroupName),
+            totalPending: num(s.totalPending ?? s.TotalPending),
+            totalBills: num(s.totalBills ?? s.TotalBills),
+            buckets: sectionBuckets.length ? sectionBuckets : buckets,
+            customers: sectionCustomers,
+          };
+        })
+      : [
+          {
+            groupName: str(payload.groupName ?? payload.GroupName) || filters.groupName,
+            totalPending: num(payload.totalPending ?? payload.TotalPending),
+            totalBills: num(payload.totalBills ?? payload.TotalBills),
+            buckets,
+            customers,
+          },
+        ];
+
   return {
     company: str(payload.company ?? payload.Company) || filters.company,
     dateFrom: str(payload.dateFrom ?? payload.DateFrom) || filters.dateFrom,
@@ -244,22 +308,12 @@ export async function getExportBillAging(filters: {
     groupName: str(payload.groupName ?? payload.GroupName) || filters.groupName,
     totalPending: num(payload.totalPending ?? payload.TotalPending),
     totalBills: num(payload.totalBills ?? payload.TotalBills),
-    buckets: bucketsRaw.map((b, i) => ({
-      key: str(b.key ?? b.Key) || `b${i}`,
-      label: str(b.label ?? b.Label),
-      pendingAmount: num(b.pendingAmount ?? b.PendingAmount),
-      billCount: num(b.billCount ?? b.BillCount),
-    })),
-    customers: customersRaw.map((c) => {
-      const amountsRaw = (c.amounts ?? c.Amounts ?? []) as unknown[];
-      return {
-        companyName: str(c.companyName ?? c.CompanyName),
-        customerName: str(c.customerName ?? c.CustomerName),
-        amounts: amountsRaw.map((n) => num(n)),
-        total: num(c.total ?? c.Total),
-        billCount: num(c.billCount ?? c.BillCount),
-      };
-    }),
+    buckets,
+    customers,
+    companyColumns,
+    pivotCompanies: Boolean(payload.pivotCompanies ?? payload.PivotCompanies),
+    showCompanyColumn: Boolean(payload.showCompanyColumn ?? payload.ShowCompanyColumn),
+    sections,
   };
 }
 
@@ -307,8 +361,13 @@ export function isAllCompanies(company: string): boolean {
   );
 }
 
+/** True when selection is a company-group token (G-…) or includes one among multi-select. */
 export function isCompanyGroup(company: string): boolean {
-  return company.trim().toUpperCase().startsWith("G-");
+  return company
+    .split(",")
+    .map((t) => t.trim())
+    .filter(Boolean)
+    .some((t) => t.toUpperCase().startsWith("G-"));
 }
 
 async function downloadExportFile(

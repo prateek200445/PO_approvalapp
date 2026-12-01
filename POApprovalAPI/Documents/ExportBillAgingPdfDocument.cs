@@ -16,14 +16,13 @@ public sealed class ExportBillAgingPdfDocument : IDocument
 
     private readonly ExportAgingReportDto _report;
     private readonly string _companyLabel;
-    private readonly bool _showCompany;
     private readonly byte[]? _logoBytes;
 
     public ExportBillAgingPdfDocument(ExportAgingReportDto report, string companyLabel, bool showCompany)
     {
         _report = report;
         _companyLabel = companyLabel;
-        _showCompany = showCompany;
+        _ = showCompany; // layout driven by report.PivotCompanies / ShowCompanyColumn
         _logoBytes = TryLoadLogo();
     }
 
@@ -34,15 +33,31 @@ public sealed class ExportBillAgingPdfDocument : IDocument
         container.Page(page =>
         {
             page.Size(PageSizes.A4.Landscape());
-            page.MarginHorizontal(16);
+            page.MarginHorizontal(14);
             page.MarginVertical(12);
-            page.DefaultTextStyle(x => x.FontSize(8).FontFamily(Fonts.Arial).FontColor(Navy));
+            page.DefaultTextStyle(x => x.FontSize(7.5f).FontFamily(Fonts.Arial).FontColor(Navy));
 
             page.Header().Element(ComposeHeader);
             page.Content().Column(col =>
             {
                 col.Item().Element(ComposeBuckets);
-                col.Item().PaddingTop(8).Element(ComposeTable);
+                var sections = _report.Sections.Count > 0
+                    ? _report.Sections
+                    : new List<ExportAgingSectionDto>
+                    {
+                        new()
+                        {
+                            GroupName = _report.GroupName,
+                            TotalPending = _report.TotalPending,
+                            TotalBills = _report.TotalBills,
+                            Buckets = _report.Buckets,
+                            Customers = _report.Customers,
+                        },
+                    };
+                foreach (var section in sections)
+                {
+                    col.Item().PaddingTop(8).Element(c => ComposeSection(c, section, sections.Count > 1));
+                }
             });
             page.Footer().Element(ComposeFooter);
         });
@@ -64,7 +79,7 @@ public sealed class ExportBillAgingPdfDocument : IDocument
                 row.RelativeItem().PaddingLeft(8).AlignMiddle().Column(c =>
                 {
                     c.Item().Text("HCP Plastene Bulkpack Ltd").FontColor(Colors.White).Bold().FontSize(13);
-                    c.Item().Text("Export Bill Outstanding Aging").FontColor(Colors.White).FontSize(10);
+                    c.Item().Text("Bill Outstanding Aging · IC excluded").FontColor(Colors.White).FontSize(10);
                 });
                 row.ConstantItem(180).AlignRight().AlignMiddle().Column(c =>
                 {
@@ -108,51 +123,88 @@ public sealed class ExportBillAgingPdfDocument : IDocument
         });
     }
 
-    private void ComposeTable(IContainer container)
+    private void ComposeSection(IContainer container, ExportAgingSectionDto section, bool showSectionTitle)
     {
+        container.Column(col =>
+        {
+            if (showSectionTitle)
+            {
+                col.Item().Background(Blue).Padding(5).Text(
+                        $"{section.GroupName}  ·  {section.Customers.Count:N0} parties  ·  {Money(section.TotalPending)}")
+                    .FontColor(Colors.White).SemiBold().FontSize(8);
+            }
+
+            col.Item().PaddingTop(showSectionTitle ? 4 : 0).Element(c => ComposeTable(c, section));
+        });
+    }
+
+    private void ComposeTable(IContainer container, ExportAgingSectionDto section)
+    {
+        var pivot = _report.PivotCompanies;
+        var showCompany = _report.ShowCompanyColumn;
+        var companyCols = _report.CompanyColumns;
+
         container.Table(table =>
         {
             table.ColumnsDefinition(c =>
             {
-                if (_showCompany) c.RelativeColumn(2.1f);
-                c.RelativeColumn(2.6f);
+                if (showCompany) c.RelativeColumn(1.8f);
+                c.RelativeColumn(2.2f);
+                if (pivot)
+                {
+                    foreach (var _ in companyCols)
+                        c.RelativeColumn(1.1f);
+                }
                 foreach (var _ in _report.Buckets)
-                    c.RelativeColumn(1.15f);
-                c.RelativeColumn(1.3f);
+                    c.RelativeColumn(1.0f);
+                c.RelativeColumn(1.2f);
             });
 
             table.Header(header =>
             {
                 void Head(string text, bool right = false)
                 {
-                    var cell = header.Cell().Background(Navy).Padding(4);
+                    var cell = header.Cell().Background(Navy).Padding(3);
                     if (right) cell = cell.AlignRight();
-                    cell.Text(text).FontColor(Colors.White).SemiBold().FontSize(7.5f);
+                    cell.Text(text).FontColor(Colors.White).SemiBold().FontSize(6.5f);
                 }
 
-                if (_showCompany) Head("Company");
+                if (showCompany) Head("Company");
                 Head("Customer");
+                if (pivot)
+                {
+                    foreach (var name in companyCols)
+                        Head(name, true);
+                }
                 foreach (var bucket in _report.Buckets)
                     Head(ExportBillOverdueService.AgingBucketHeading(bucket.Label), true);
-                Head("Total (INR)", true);
+                Head("Total", true);
             });
 
             var alt = false;
-            foreach (var line in _report.Customers)
+            foreach (var line in section.Customers)
             {
                 var bg = alt ? "#F4F8FC" : "#FFFFFF";
                 alt = !alt;
                 void Cell(string text, bool right = false, bool bold = false)
                 {
                     var cell = table.Cell().Background(bg).BorderBottom(0.4f).BorderColor("#D7E3EE")
-                        .PaddingVertical(3).PaddingHorizontal(4);
+                        .PaddingVertical(2).PaddingHorizontal(3);
                     if (right) cell = cell.AlignRight();
-                    var t = cell.Text(text).FontSize(7.5f);
+                    var t = cell.Text(text).FontSize(6.5f);
                     if (bold) t.SemiBold();
                 }
 
-                if (_showCompany) Cell(line.CompanyName);
+                if (showCompany) Cell(line.CompanyName);
                 Cell(line.CustomerName);
+                if (pivot)
+                {
+                    for (var i = 0; i < companyCols.Count; i++)
+                    {
+                        var amt = i < line.CompanyAmounts.Length ? line.CompanyAmounts[i] : 0;
+                        Cell(amt == 0 ? "—" : Money(amt), true);
+                    }
+                }
                 for (var i = 0; i < _report.Buckets.Count; i++)
                 {
                     var amt = i < line.Amounts.Length ? line.Amounts[i] : 0;
@@ -161,20 +213,28 @@ public sealed class ExportBillAgingPdfDocument : IDocument
                 Cell(Money(line.Total), true, true);
             }
 
-            if (_report.Customers.Count > 0)
+            if (section.Customers.Count > 0)
             {
                 void TotalCell(string text, bool right = false)
                 {
-                    var cell = table.Cell().Background("#E8F1F8").Padding(4);
+                    var cell = table.Cell().Background("#E8F1F8").Padding(3);
                     if (right) cell = cell.AlignRight();
-                    cell.Text(text).SemiBold().FontSize(7.5f);
+                    cell.Text(text).SemiBold().FontSize(6.5f);
                 }
 
-                TotalCell(_showCompany ? "Total" : "Total");
-                if (_showCompany) TotalCell("");
-                foreach (var bucket in _report.Buckets)
+                TotalCell("Total");
+                if (showCompany) TotalCell("");
+                if (pivot)
+                {
+                    for (var i = 0; i < companyCols.Count; i++)
+                    {
+                        var sum = section.Customers.Sum(c => i < c.CompanyAmounts.Length ? c.CompanyAmounts[i] : 0);
+                        TotalCell(Money(sum), true);
+                    }
+                }
+                foreach (var bucket in section.Buckets)
                     TotalCell(Money(bucket.PendingAmount), true);
-                TotalCell(Money(_report.TotalPending), true);
+                TotalCell(Money(section.TotalPending), true);
             }
         });
     }
@@ -183,7 +243,7 @@ public sealed class ExportBillAgingPdfDocument : IDocument
     {
         container.Row(row =>
         {
-            row.RelativeItem().Text("Confidential · Bill-date aging · ERP signed · slabs 1–30…91–120, 121+").FontSize(7).FontColor("#5B6B7C");
+            row.RelativeItem().Text("Confidential · Bill-date aging · IC excluded · slabs 1–30…91–120, 121+").FontSize(7).FontColor("#5B6B7C");
             row.RelativeItem().AlignRight().Text(text =>
             {
                 text.Span("Page ").FontSize(7).FontColor("#5B6B7C");

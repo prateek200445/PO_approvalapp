@@ -70,7 +70,7 @@ public sealed class ExportBillOverduePdfDocument : IDocument
                 row.RelativeItem().PaddingLeft(8).AlignMiddle().Column(c =>
                 {
                     c.Item().Text("HCP Plastene Bulkpack Ltd").FontColor(Colors.White).Bold().FontSize(13);
-                    c.Item().Text("Export Bill Overdue").FontColor(Colors.White).FontSize(10);
+                    c.Item().Text("Bill Overdue").FontColor(Colors.White).FontSize(10);
                 });
                 row.ConstantItem(180).AlignRight().AlignMiddle().Column(c =>
                 {
@@ -174,7 +174,7 @@ public sealed class ExportBillOverduePdfDocument : IDocument
     {
         container.Row(row =>
         {
-            row.RelativeItem().Text("Confidential · Overseas receivables (Opening + Debit − Credit)").FontSize(7).FontColor("#5B6B7C");
+            row.RelativeItem().Text("Confidential · Debtor / creditor bill outstanding (Opening + Debit − Credit)").FontSize(7).FontColor("#5B6B7C");
             row.RelativeItem().AlignRight().Text(text =>
             {
                 text.Span("Page ").FontSize(7).FontColor("#5B6B7C");

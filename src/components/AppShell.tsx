@@ -344,7 +344,7 @@ export function AppShell() {
     {
       to: "/export-bill-overdue",
       icon: FileWarning,
-      label: "Export Bill Overdue",
+      label: "Bill Overdue / Aging",
       match: (p) => p.startsWith("/export-bill-overdue"),
     },
     {
