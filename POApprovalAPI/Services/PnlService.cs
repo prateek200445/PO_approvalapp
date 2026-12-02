@@ -41,6 +41,7 @@ public class PnlService
     private static readonly Dictionary<string, string> HeadAliases = new(StringComparer.OrdinalIgnoreCase)
     {
         ["sale of finished goods"] = "Sale of finished goods",
+        ["domestic sales"] = "Sale of finished goods",
         ["sale of traded goods"] = "Sale of traded goods",
         ["income from jobwork charges"] = "Income from Jobwork charges",
         ["export incentives"] = "Export incentives",
@@ -96,6 +97,7 @@ public class PnlService
         ["Exchange Rate Difference - Pcfc"] = "Bank Charges & Commission",
         ["Exchange Rate Difference - PCFC"] = "Bank Charges & Commission",
         ["Exchange Rate Difference - Finance"] = "Bank Charges & Commission",
+        ["Sales - Within State - Traded Goods"] = "Sale of finished goods",
     };
 
     private readonly DatabaseService _database;
