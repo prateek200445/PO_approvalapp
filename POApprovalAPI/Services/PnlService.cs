@@ -98,6 +98,26 @@ public class PnlService
         ["Exchange Rate Difference - PCFC"] = "Bank Charges & Commission",
         ["Exchange Rate Difference - Finance"] = "Bank Charges & Commission",
         ["Sales - Within State - Traded Goods"] = "Sale of finished goods",
+        // Group is blank in LedgerMaster. The pack puts this purchase in raw materials.
+        ["Purchase Withinstate - Traded Goods"] = "Add: Purchase of raw materials",
+        ["Labour Welfare Fund Exp"] = "Contribution to provident and other funds",
+        ["Export related Certification Charges"] = "Other Administrative Expenses",
+        ["GST Credit-Non Eligible"] = "Other Administrative Expenses",
+        // The updated PPL pack lookup fails for this ledger name, so its group cell is #N/A.
+        ["Audit Fees - Statutory Audit"] = "Not Applicable",
+        // NA ACCOUNTS.xlsx: these ledgers stay out of the statement, same as the pack's Not Applicable group.
+        ["Quantity Discount"] = "Not Applicable",
+        ["Purchase In Transit"] = "Not Applicable",
+        ["Profit Or Loss On Sale Of Investments"] = "Not Applicable",
+        ["Interest On Income Tax"] = "Not Applicable",
+        ["Other Comprehensive Income"] = "Not Applicable",
+        ["Mark To Mark Loss/Gain Towards Investment"] = "Not Applicable",
+        ["Advance License Income"] = "Not Applicable",
+        ["Employees Benefit Expense (Esop)"] = "Not Applicable",
+        ["Income Tax Expenses"] = "Not Applicable",
+        ["Bad Debts"] = "Not Applicable",
+        ["Sales Rev. CIF/CFR Sales"] = "Not Applicable",
+        ["Increase/Decrease In Stock"] = "Not Applicable",
     };
 
     private readonly DatabaseService _database;
@@ -1047,18 +1067,15 @@ END");
         }, useYtdOpening: true);
 
         var emptyOh = new OverheadBits();
-        var monthOh = tbOnly
-            ? emptyOh
-            : await SumOverheadAsync(companies, monthStart, monthStart);
-        var ytdOh = tbOnly
-            ? emptyOh
-            : await SumOverheadAsync(companies, ytdFrom, monthStart);
+        // Common and HO are not applied to month or YTD EBITDA for any company.
+        var monthOh = emptyOh;
+        var ytdOh = emptyOh;
 
         var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var rows = BuildTemplate(monthHeads, ytdHeads, monthComputed, ytdComputed, monthOh, ytdOh, used);
 
         var unmapped = monthHeads
-            .Where(kv => !used.Contains(kv.Key) && !IsPurchaseFeed(kv.Key) && Math.Abs(kv.Value) > 0.5)
+            .Where(kv => !used.Contains(kv.Key) && !IsPurchaseFeed(kv.Key) && !IsExcludedHead(kv.Key) && Math.Abs(kv.Value) > 0.5)
             .Select(kv => new PnlHeadGroup
             {
                 Head = kv.Key,
@@ -1269,7 +1286,7 @@ END");
 
         sheet.Range(2, 1, 2, lastCol).Merge();
         sheet.Cell(2, 1).Value =
-            $"Live P&L (TB + stock + provision + Common/HO)  •  FY {fyStart:MMM yyyy} – {monthStart:MMM yyyy}  •  Amounts in lacs  •  PIL3 / PIL HO / HCP Enterprise / Oswal Commodities = TB only";
+            $"Live P&L (TB + stock + provision)  •  FY {fyStart:MMM yyyy} – {monthStart:MMM yyyy}  •  Amounts in lacs  •  PIL3 / PIL HO / HCP Enterprise / Oswal Commodities = TB only";
         sheet.Range(2, 1, 2, lastCol).Style.Fill.BackgroundColor = XLColor.FromHtml("#D4E6F1");
         sheet.Cell(2, 1).Style.Font.FontColor = navy;
 
@@ -1679,9 +1696,11 @@ FROM vw_LedgerSummary VL WITH (NOLOCK)
 INNER JOIN LedgerMaster L WITH (NOLOCK)
     ON L.LedgerName = VL.LedgerName
    AND L.CompanyName = VL.CompanyName
-WHERE ISNULL(L.Underschedule6, N'') <> N''
+WHERE (
+    (ISNULL(L.Underschedule6, N'') <> N'' AND L.Category IN (N'Expense', N'Income'))
+    OR LTRIM(RTRIM(VL.LedgerName)) IN @ForceLedgers
+  )
   AND VL.Date BETWEEN @DateFrom AND @DateTo
-  AND L.Category IN (N'Expense', N'Income')
   AND (@AllCompanies = 1 OR VL.CompanyName IN @Companies)
 GROUP BY LTRIM(RTRIM(ISNULL(L.Category, N''))),
          LTRIM(RTRIM(ISNULL(L.Underschedule6, N''))),
@@ -1692,6 +1711,12 @@ GROUP BY LTRIM(RTRIM(ISNULL(L.Category, N''))),
                 DateTo = dateTo.Date,
                 AllCompanies = allCompanies ? 1 : 0,
                 Companies = companyFilter,
+                ForceLedgers = new[]
+                {
+                    "Purchase Withinstate - Traded Goods",
+                    "Export related Certification Charges",
+                    "GST Credit-Non Eligible",
+                },
             },
             commandTimeout: TimeoutSeconds)).ToList();
 
@@ -1699,19 +1724,29 @@ GROUP BY LTRIM(RTRIM(ISNULL(L.Category, N''))),
 SELECT
     LTRIM(RTRIM(ISNULL(L.Category, N'Expense'))) AS Category,
     LTRIM(RTRIM(ISNULL(L.Underschedule6, N''))) AS Head,
-    LTRIM(RTRIM(ISNULL(VL.Ledgername, N''))) AS LedgerName,
+    CASE
+        WHEN LTRIM(RTRIM(VL.Ledgername)) IN (N'Bonus Exp.', N'Bonus Exp') THEN N'Bonus Expense'
+        ELSE LTRIM(RTRIM(VL.Ledgername))
+    END AS LedgerName,
     SUM(ISNULL(VL.Amount, 0)) AS Amount
 FROM Provisioning VL WITH (NOLOCK)
 INNER JOIN LedgerMaster L WITH (NOLOCK)
-    ON L.LedgerName = VL.Ledgername
+    ON L.LedgerName = CASE
+         WHEN LTRIM(RTRIM(VL.Ledgername)) IN (N'Bonus Exp.', N'Bonus Exp') THEN N'Bonus Expense'
+         ELSE LTRIM(RTRIM(VL.Ledgername))
+       END
    AND L.CompanyName = VL.companyname
-WHERE ISNULL(L.Underschedule6, N'') <> N''
+WHERE (ISNULL(L.Underschedule6, N'') <> N''
+       OR LTRIM(RTRIM(VL.Ledgername)) = @BlankGroupLedger)
   AND VL.sysdate BETWEEN @DateFrom AND @DateTo
   AND (@AllCompanies = 1 OR VL.companyname IN @Companies)
   AND LTRIM(RTRIM(VL.companyname)) NOT IN @TbOnly
 GROUP BY LTRIM(RTRIM(ISNULL(L.Category, N'Expense'))),
          LTRIM(RTRIM(ISNULL(L.Underschedule6, N''))),
-         LTRIM(RTRIM(ISNULL(VL.Ledgername, N'')))",
+         CASE
+             WHEN LTRIM(RTRIM(VL.Ledgername)) IN (N'Bonus Exp.', N'Bonus Exp') THEN N'Bonus Expense'
+             ELSE LTRIM(RTRIM(VL.Ledgername))
+         END",
             new
             {
                 DateFrom = provisionMonth,
@@ -1719,6 +1754,7 @@ GROUP BY LTRIM(RTRIM(ISNULL(L.Category, N'Expense'))),
                 AllCompanies = allCompanies ? 1 : 0,
                 Companies = companyFilter,
                 TbOnly = tbOnlyNames,
+                BlankGroupLedger = "Purchase Withinstate - Traded Goods",
             },
             commandTimeout: TimeoutSeconds)).ToList();
 
@@ -1873,6 +1909,9 @@ ELSE
             return true;
         return false;
     }
+
+    private static bool IsExcludedHead(string head) =>
+        head.Equals("Not Applicable", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsPurchaseFeed(string head)
     {
