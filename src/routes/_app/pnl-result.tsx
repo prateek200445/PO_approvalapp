@@ -389,8 +389,9 @@ function HelpDialog() {
                 <p>1. Load ERP TB heads and sign-flip income so credits become positive for the report.</p>
                 <p>2. Read the provision rows saved for the selected month from the database.</p>
                 <p>
-                  3. Apply the prior-month provision reversal internally when the workbook-style logic needs it. The
-                  accountant only uploads month-wise provision files; the system handles the offset automatically.
+                  3. Add that month's provision to that month's trial balance. The previous month's provision is not
+                  subtracted. Year-to-date is the trial balance from April through the selected month plus that
+                  selected month's provision only.
                 </p>
                 <p>4. Pull stock opening/closing values from the saved stock table.</p>
                 <p>5. Pull Common / HO from the overhead table for the month and YTD range.</p>

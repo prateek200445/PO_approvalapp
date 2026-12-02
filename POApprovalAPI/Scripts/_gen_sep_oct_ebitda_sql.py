@@ -274,12 +274,23 @@ def bible_stock(path, sheet, company, months, remark):
     print("bible", company[:24], found)
 
 
-def movement_values(path, sheet, company, month, remark, group_col, fac_col, job_col, header_row):
-    """0-based columns. SF -> WIP. Factory + job value, rupees."""
+def movement_values(path, sheet, company, month, remark, group_col, fac_col, job_col, header_row, month_label):
+    """0-based columns. SF -> WIP. Factory + job value, rupees.
+
+    The Summary sheet stacks every month. Only the block whose header contains month_label is used.
+    """
     wb = ox(path)
     ws = wb[sheet]
+    blocks = []
+    for r in range(1, (ws.max_row or 1) + 1):
+        text = str(ws.cell(r, 7).value or "")
+        if "month of" in text.lower():
+            blocks.append((r, text.lower()))
+    needle = month_label.lower()
+    start = next(r for r, text in blocks if needle in text and " to " not in text and "april-march" not in text)
+    end = next((r for r, _ in blocks if r > start), (ws.max_row or start) + 1)
     buckets = defaultdict(float)
-    for r in range(header_row + 1, (ws.max_row or header_row) + 1):
+    for r in range(start + 1, end):
         grp = str(ws.cell(r, group_col + 1).value or "").strip().upper()
         if grp not in ("RM", "SF", "FG"):
             continue
@@ -442,16 +453,17 @@ for path, month in (
     ("sept 26/oel1/OEL-1 Stock Movement sheet Format Sep-2026.xlsx", "2026-09-01"),
     ("oct 26/oel1/OEL-1 Stock Movement sheet Format Oct-2026.xlsx", "2026-10-01"),
 ):
-    movement_values(path, "Summary", OEL, month, "OEL Summary Value Factory Own", 0, 33, 33, 3)
+    label = {"2026-07-01": "july 2026", "2026-08-01": "august 2026", "2026-09-01": "september 2026", "2026-10-01": "octomber 2026"}[month]
+    movement_values(path, "Summary", OEL, month, "OEL Summary Value Factory Own", 0, 33, 33, 3, label)
 
-# ---- KPW 3 movement Jul/Aug/Oct; Sep valuation ----
-for path, month in (
-    ("july 26/kpw3/KPW-3 Movement sheet Format Jul-2026.xlsx", "2026-07-01"),
-    ("aug 26/kpw3/KPW-3 Movement sheet Format Aug-2026.xlsx", "2026-08-01"),
-    ("oct 26/kpw3/KPW-3 Movement sheet Format Oct-2026.xlsx", "2026-10-01"),
+# ---- KPW 3 movement. September is the September block inside the October workbook. ----
+for path, month, label in (
+    ("july 26/kpw3/KPW-3 Movement sheet Format Jul-2026.xlsx", "2026-07-01", "july 2026"),
+    ("aug 26/kpw3/KPW-3 Movement sheet Format Aug-2026.xlsx", "2026-08-01", "august 2026"),
+    ("oct 26/kpw3/KPW-3 Movement sheet Format Oct-2026.xlsx", "2026-09-01", "september 2026"),
+    ("oct 26/kpw3/KPW-3 Movement sheet Format Oct-2026.xlsx", "2026-10-01", "octomber 2026"),
 ):
-    movement_values(path, "Summary", KPW3, month, "KPW-3 Summary factory value + at JW own", 0, 33, 35, 3)
-kpw3_valuation("sept 26/KPW3/Stock Valuation Sep-26.xlsx", "2026-09-01")
+    movement_values(path, "Summary", KPW3, month, "KPW-3 Summary factory value + at JW own", 0, 33, 35, 3, label)
 
 # ---- HPBL 1/2/3/Baroda September value summary (rupees) ----
 wb = ox("sept 26/hpbl123/HPBL Stock hpbl123.xlsx")

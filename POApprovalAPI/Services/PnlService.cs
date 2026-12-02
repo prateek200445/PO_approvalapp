@@ -1656,17 +1656,12 @@ END");
         DateTime dateFrom,
         DateTime dateTo)
     {
-        // TB for the requested range, plus closing-month provision, minus the month before the range
-        // when that month is still in the same FY. FY starts in April, so March is not reversed.
-        // Month Jun = TB Jun + Jun prov − May prov. YTD Apr–Jul = TB Apr–Jul + Jul prov only.
-        var closingMonth = new DateTime(dateTo.Year, dateTo.Month, 1);
-        var closingEnd = closingMonth.AddMonths(1).AddDays(-1);
-        var reverseMonth = new DateTime(dateFrom.Year, dateFrom.Month, 1).AddMonths(-1);
-        var reverseEnd = reverseMonth.AddMonths(1).AddDays(-1);
-        var fyStart = dateFrom.Month >= 4
-            ? new DateTime(dateFrom.Year, 4, 1)
-            : new DateTime(dateFrom.Year - 1, 4, 1);
-        var reverseInFy = reverseMonth >= fyStart;
+        // A month is that month's trial balance plus that month's provision.
+        // The previous month's provision is not subtracted.
+        // A longer range keeps the trial balance for the whole range and adds only the closing month's provision.
+        // YTD Apr–Oct = TB Apr–Oct + Oct provision.
+        var provisionMonth = new DateTime(dateTo.Year, dateTo.Month, 1);
+        var provisionEnd = provisionMonth.AddMonths(1).AddDays(-1);
         var allCompanies = companies.Count == 0;
         var companyFilter = allCompanies ? new List<string> { "__none__" } : companies.ToList();
         var tbOnlyNames = TrialBalanceOnlyCompanies.ToList();
@@ -1717,47 +1712,15 @@ GROUP BY LTRIM(RTRIM(ISNULL(L.Category, N'Expense'))),
          LTRIM(RTRIM(ISNULL(VL.Ledgername, N'')))",
             new
             {
-                DateFrom = closingMonth,
-                DateTo = closingEnd,
+                DateFrom = provisionMonth,
+                DateTo = provisionEnd,
                 AllCompanies = allCompanies ? 1 : 0,
                 Companies = companyFilter,
                 TbOnly = tbOnlyNames,
             },
             commandTimeout: TimeoutSeconds)).ToList();
 
-        List<BookRow> provisionPrev = new();
-        if (reverseInFy)
-        {
-            provisionPrev = (await connection.QueryAsync<BookRow>(@"
-SELECT
-    LTRIM(RTRIM(ISNULL(L.Category, N'Expense'))) AS Category,
-    LTRIM(RTRIM(ISNULL(L.Underschedule6, N''))) AS Head,
-    LTRIM(RTRIM(ISNULL(VL.Ledgername, N''))) AS LedgerName,
-    -SUM(ISNULL(VL.Amount, 0)) AS Amount
-FROM Provisioning VL WITH (NOLOCK)
-INNER JOIN LedgerMaster L WITH (NOLOCK)
-    ON L.LedgerName = VL.Ledgername
-   AND L.CompanyName = VL.companyname
-WHERE ISNULL(L.Underschedule6, N'') <> N''
-  AND VL.sysdate BETWEEN @DateFrom AND @DateTo
-  AND (@AllCompanies = 1 OR VL.companyname IN @Companies)
-  AND LTRIM(RTRIM(VL.companyname)) NOT IN @TbOnly
-GROUP BY LTRIM(RTRIM(ISNULL(L.Category, N'Expense'))),
-         LTRIM(RTRIM(ISNULL(L.Underschedule6, N''))),
-         LTRIM(RTRIM(ISNULL(VL.Ledgername, N'')))",
-                new
-                {
-                    DateFrom = reverseMonth,
-                    DateTo = reverseEnd,
-                    AllCompanies = allCompanies ? 1 : 0,
-                    Companies = companyFilter,
-                    TbOnly = tbOnlyNames,
-                },
-                commandTimeout: TimeoutSeconds)).ToList();
-        }
-
         books.AddRange(provisionNow);
-        books.AddRange(provisionPrev);
         return books;
     }
 
