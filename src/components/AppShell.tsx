@@ -26,6 +26,7 @@ import {
   Users,
   QrCode,
   Package,
+  Warehouse,
   ReceiptText,
   FileSpreadsheet,
   Calculator,
@@ -70,6 +71,7 @@ type AppPath =
   | "/tds"
   | "/import-jv"
   | "/item-stock"
+  | "/company-inventory"
   | "/pending-payment"
   | "/domestic-invoice"
   | "/export-bill-overdue"
@@ -323,6 +325,12 @@ export function AppShell() {
       icon: Package,
       label: "Item Stock",
       match: (p) => p.startsWith("/item-stock"),
+    },
+    {
+      to: "/company-inventory",
+      icon: Warehouse,
+      label: "Company Inventory",
+      match: (p) => p.startsWith("/company-inventory"),
     },
     {
       to: "/pending-payment",
