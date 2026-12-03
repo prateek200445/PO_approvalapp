@@ -178,7 +178,12 @@ public class WovenQuoteService
         var sql = $"""
             SELECT COUNT(1)
             FROM dbo.WovenQuote
-            WHERE (@sector IS NULL OR Sector = @sector)
+            WHERE (@search IS NULL OR CustomerName LIKE @searchLike OR OurRef LIKE @searchLike OR CustomerRef LIKE @searchLike
+                   OR Sector LIKE @searchLike OR Terms LIKE @searchLike OR Currency LIKE @searchLike OR ProductType LIKE @searchLike
+                   OR CreatedBy LIKE @searchLike OR CONVERT(varchar(10), QuoteDate, 23) LIKE @searchLike
+                   OR CONVERT(varchar(40), PricePerPiece) LIKE @searchLike OR CONVERT(varchar(40), TotalWeightGram) LIKE @searchLike
+                   OR PayloadJson LIKE @searchLike)
+              AND (@sector IS NULL OR Sector = @sector)
               AND (@customer IS NULL OR CustomerName LIKE @customerLike)
               AND (@ourRef IS NULL OR OurRef LIKE @ourRefLike)
               AND (@customerRef IS NULL OR CustomerRef LIKE @customerRefLike)
@@ -196,7 +201,12 @@ public class WovenQuoteService
             SELECT Id, ProductType, QuoteDate, Sector, CustomerName, OurRef, CustomerRef, Currency, Terms,
                    PricePerPiece, TotalWeightGram, CreatedBy, UpdatedAt, IsDraft
             FROM dbo.WovenQuote
-            WHERE (@sector IS NULL OR Sector = @sector)
+            WHERE (@search IS NULL OR CustomerName LIKE @searchLike OR OurRef LIKE @searchLike OR CustomerRef LIKE @searchLike
+                   OR Sector LIKE @searchLike OR Terms LIKE @searchLike OR Currency LIKE @searchLike OR ProductType LIKE @searchLike
+                   OR CreatedBy LIKE @searchLike OR CONVERT(varchar(10), QuoteDate, 23) LIKE @searchLike
+                   OR CONVERT(varchar(40), PricePerPiece) LIKE @searchLike OR CONVERT(varchar(40), TotalWeightGram) LIKE @searchLike
+                   OR PayloadJson LIKE @searchLike)
+              AND (@sector IS NULL OR Sector = @sector)
               AND (@customer IS NULL OR CustomerName LIKE @customerLike)
               AND (@ourRef IS NULL OR OurRef LIKE @ourRefLike)
               AND (@customerRef IS NULL OR CustomerRef LIKE @customerRefLike)
@@ -215,6 +225,8 @@ public class WovenQuoteService
             """;
         var parameters = new
         {
+            search = BlankToNull(query.Search),
+            searchLike = Like(query.Search),
             sector = BlankToNull(query.Sector),
             customer = BlankToNull(query.Customer),
             customerLike = Like(query.Customer),

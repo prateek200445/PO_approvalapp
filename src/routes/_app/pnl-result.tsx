@@ -79,7 +79,7 @@ function PnlResultPage() {
         <div className="min-w-0 flex-1 pt-0.5">
           <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">P&L Result</h1>
           <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-muted-foreground">
-            Monthly P&amp;L and EBITDA from trial balance, plus saved stock, provision, and Common / HO.
+            Monthly P&amp;L and EBITDA from trial balance, plus saved stock and provision.
           </p>
         </div>
       </div>
@@ -366,7 +366,7 @@ function HelpDialog() {
         <DialogHeader>
           <DialogTitle>P&amp;L calculation help</DialogTitle>
           <DialogDescription>
-            This view is built from ERP trial balance heads, month-wise stock, provisions, and Common / HO inputs.
+            This view is built from ERP trial balance heads, month-wise stock, and provisions.
             Month and YTD are calculated with the same formula set.
           </DialogDescription>
         </DialogHeader>
@@ -389,12 +389,12 @@ function HelpDialog() {
                 <p>1. Load ERP TB heads and sign-flip income so credits become positive for the report.</p>
                 <p>2. Read the provision rows saved for the selected month from the database.</p>
                 <p>
-                  3. Apply the prior-month provision reversal internally when the workbook-style logic needs it. The
-                  accountant only uploads month-wise provision files; the system handles the offset automatically.
+                  3. Add that month's provision to that month's trial balance. The previous month's provision is not
+                  subtracted. Year-to-date is the trial balance from April through the selected month plus that
+                  selected month's provision only.
                 </p>
                 <p>4. Pull stock opening/closing values from the saved stock table.</p>
-                <p>5. Pull Common / HO from the overhead table for the month and YTD range.</p>
-                <p>6. Build turnover, COGS, expenses, EBITDA, and PBT from those inputs.</p>
+                <p>5. Build turnover, COGS, expenses, EBITDA, and PBT from those inputs. Common and HO are not included.</p>
               </div>
             </AccordionContent>
           </AccordionItem>
@@ -464,7 +464,7 @@ function HelpDialog() {
                     ["Employee benefit expenses", "Salaries + PF + gratuity + welfare + labour"],
                     ["Manufacturing Expenses", "Power + jobwork + other manufacturing"],
                     ["Selling and Distribution Expenses", "Advertising + travel + brokerage + conveyance + freight outward"],
-                    ["Administrative Expenses", "Insurance + misc expense + other admin + exchange difference + Common + HO"],
+                    ["Administrative Expenses", "Insurance + misc expense + other admin + exchange difference"],
                     ["Total Cost of goods sold", "COGS + employee + manufacturing + selling + administrative"],
                   ]}
                 />
@@ -486,7 +486,7 @@ function HelpDialog() {
           </AccordionItem>
 
           <AccordionItem value="inventory">
-            <AccordionTrigger>Stock, provision, and Common / HO logic</AccordionTrigger>
+            <AccordionTrigger>Stock and provision logic</AccordionTrigger>
             <AccordionContent>
               <div className="space-y-3 text-sm text-muted-foreground">
                 <p>
@@ -499,8 +499,7 @@ function HelpDialog() {
                   selected month’s provision only, not the sum of every month.
                 </p>
                 <p>
-                  Common / HO is added under Administrative Expenses as separate computed lines and is included in the
-                  total administrative block and YTD.
+                  Common and HO are not included in the month column, the year-to-date column, or EBITDA.
                 </p>
               </div>
             </AccordionContent>

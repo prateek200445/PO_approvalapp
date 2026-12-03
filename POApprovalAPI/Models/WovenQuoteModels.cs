@@ -181,6 +181,7 @@ public class WovenQuoteListQuery
     public int Page { get; set; } = 1;
     public int PageSize { get; set; } = 100;
     public string DateOrder { get; set; } = "desc";
+    public string? Search { get; set; }
     public string? Sector { get; set; }
     public string? Customer { get; set; }
     public string? OurRef { get; set; }

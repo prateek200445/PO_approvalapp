@@ -627,8 +627,7 @@ function OverheadTab({
   return (
     <div className="space-y-3">
       <p className="text-xs text-muted-foreground">
-        Plant share of common and head-office costs for this month, in lacs. Not posted to ERP ledgers — only used on
-        this P&amp;L. Leave 0 if you do not allocate. YTD is the sum of April through this month.
+        Saved here for reference only. Common and HO are not included in EBITDA for any company.
       </p>
       <label className="block space-y-1 text-sm">
         <span className="text-muted-foreground">Common expenses</span>

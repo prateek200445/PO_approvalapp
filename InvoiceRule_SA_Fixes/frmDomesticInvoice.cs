@@ -4002,9 +4002,11 @@ namespace ERP
             if (packingListCsv == null || packingListCsv.Trim() == "" || company == null || company.Trim() == "")
                 return;
 
+            packingListCsv = packingListCsv.Trim().Trim(',');
             string inList = packingListCsv.Replace(",", "','");
             DataTable dt = null;
-            if (Database.OpenConnection(Utility.DespacthConnectionString))
+            // Packing-list kg live on Material (same as FrmPackingListSelection / vw_PackingListAll_Pending_dtl).
+            if (Database.OpenConnection(Utility.MaterialConnectionString))
             {
                 dt = Database.GetDataTable("Select Itemcode, sum(isnull(Netwt,0)) Netwt from vw_PackingListAll_dtl with (nolock) where PACKINGLISTNO in ('"
                     + inList + "') group by Itemcode");

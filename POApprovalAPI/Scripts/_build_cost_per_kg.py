@@ -184,7 +184,6 @@ def apply_stock_and_sales(cost, company, month, stock, scrap):
 
 
 def month_heads(company, month, tb, prov):
-    idx = MONTHS.index(month)
     totals = defaultdict(float)
     for (co, mth, head), amt in tb.items():
         if co == company and mth == month:
@@ -192,8 +191,6 @@ def month_heads(company, month, tb, prov):
     for (co, mth, head), amt in prov.items():
         if co == company and mth == month:
             totals[head] += amt
-        if idx > 0 and co == company and mth == MONTHS[idx - 1]:
-            totals[head] -= amt
     return totals
 
 
@@ -499,7 +496,7 @@ def write_company(ws, short, company, months):
         "FIBC sales rate is outside-customer FIBC bags. An amber cell means that month had under 1 MT sold outside the group, so group transfers are included.",
         "PP purchase rate is PP granule purchases, including purchases from other group companies. Filler and masterbatch are not included.",
         "Cost amounts are in Rs lacs. The OEL working sheet stores that same figure times 100, so 96.00 lacs is written there as 9,600, and 9,600 divided by tonnes equals Rs per kg. This file shows 96.00 in the amount column and the same Rs per kg beside it.",
-        "Cost rows other than stores and packing are the month's trial balance plus that month's provisions, minus the previous month's provisions. Raw-material purchases are not in these rows; they are in the PP rate.",
+        "Cost rows other than stores and packing are the month's trial balance plus that month's provisions. The previous month's provisions are not subtracted. Raw-material purchases are not in these rows; they are in the PP rate.",
         "Stores consumed is opening stock plus purchases minus closing stock minus scrap and waste sold to outside customers. Sales to other group companies and other units are not deducted. Packing consumed is opening stock plus packing purchases minus closing stock, and purchase expenses stay in that row. Opening stock is the previous month's closing.",
         "Rs per kg divides the rupee cost by production kilograms. April to October rates are weighted by the kilograms or tonnes in that column, not a simple average of the months.",
         "The trial balance is live. A voucher posted later into an earlier month will change that month.",

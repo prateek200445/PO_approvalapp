@@ -14,11 +14,13 @@ public class IndentController : ControllerBase
 
     private readonly DatabaseService _database;
     private readonly IMemoryCache _cache;
+    private readonly IndentApprovalService _indents;
 
-    public IndentController(DatabaseService database, IMemoryCache cache)
+    public IndentController(DatabaseService database, IMemoryCache cache, IndentApprovalService indents)
     {
         _database = database;
         _cache = cache;
+        _indents = indents;
     }
 
     [HttpGet("pending/{username}")]
@@ -27,73 +29,47 @@ public class IndentController : ControllerBase
         [FromQuery] decimal? amount,
         [FromQuery] string? filterType)
     {
-        using var connection = _database.CreateConnection();
+        if (string.IsNullOrWhiteSpace(username))
+            return BadRequest(new { message = "username is required." });
 
-        var data = await connection.QueryAsync(
-            @"WITH pending AS (
-          SELECT
-            IndentNo,
-            MAX(IndentDate) AS IndentDate,
-            COUNT(*) AS TotalItems,
-            CAST(N'Pending' AS nvarchar(20)) AS Status
-          FROM ApproveIndent
-          WHERE ApprovalName = @username
-            AND Status = 'Pending'
-          GROUP BY IndentNo
-          )
-          SELECT x.*, c.CompanyName, g.GroupName
-          FROM pending x
-          OUTER APPLY (
-            SELECT TOP 1 NULLIF(LTRIM(RTRIM(s.CompanyName)), N'') AS CompanyName
-            FROM vw_storedeptt s
-            WHERE s.Expr1 = x.IndentNo
-          ) c" + GroupCompanySql.OuterApply("c.CompanyName") + @"
-          ORDER BY x.IndentDate DESC",
-            new { username });
-
+        var data = await _indents.GetPendingAsync(username);
         return Ok(data);
     }
 
     [HttpGet("workflow")]
     public async Task<IActionResult> GetWorkflow([FromQuery] string indentNo)
     {
-        using var connection = _database.CreateConnection();
+        if (string.IsNullOrWhiteSpace(indentNo))
+            return BadRequest(new { message = "indentNo is required." });
 
-        var data = await connection.QueryAsync(
-           @"SELECT
-    ApprovalName,
-    MAX(Status) AS Status,
-    MAX(ApprovalDate) AS ApprovalDate,
-    MIN(TransId) AS TransId
-  FROM ApproveIndent
-  WHERE IndentNo = @indentNo
-  GROUP BY ApprovalName
-  ORDER BY MIN(TransId)",
-            new { indentNo });
-
+        var data = await _indents.GetWorkflowAsync(indentNo);
         return Ok(data);
     }
 
     [HttpGet("details")]
-    public async Task<IActionResult> GetDetails([FromQuery] string indentNo)
+    public async Task<IActionResult> GetDetails([FromQuery] string indentNo, [FromQuery] string username)
     {
-        using var connection = _database.CreateConnection();
+        if (string.IsNullOrWhiteSpace(indentNo) || string.IsNullOrWhiteSpace(username))
+            return BadRequest(new { message = "indentNo and username are required." });
 
-        var data = await connection.QueryAsync(
-            @"SELECT
-            code AS IndentSubCode,
-            itemcode AS ItemCode,
-            itemdesc AS ItemDesc,
-            Qty AS IndentQty,
-            Unit,
-            Purpose,
-            ReqDepartment,
-            CompanyName,
-            IndentSignal
-          FROM vw_storedeptt
-          WHERE Expr1 = @indentNo",
-            new { indentNo });
+        var data = await _indents.GetDetailsAsync(indentNo, username);
+        return Ok(data);
+    }
 
+    [HttpGet("item-history")]
+    public async Task<IActionResult> GetItemHistory([FromQuery] string itemCode, [FromQuery] string companyName)
+    {
+        if (string.IsNullOrWhiteSpace(itemCode) || string.IsNullOrWhiteSpace(companyName))
+            return BadRequest(new { message = "itemCode and companyName are required." });
+
+        var data = await _indents.GetItemHistoryAsync(itemCode, companyName);
+        return Ok(data);
+    }
+
+    [HttpPost("group-stock")]
+    public async Task<IActionResult> GroupStock([FromBody] IndentGroupStockRequest request)
+    {
+        var data = await _indents.GetGroupStockAsync(request.Items ?? new List<IndentStockLine>());
         return Ok(data);
     }
 
@@ -207,69 +183,36 @@ ORDER BY q.PurchaseCode DESC",
     }
 
     [HttpPost("approve")]
-    public async Task<IActionResult> Approve(
-        [FromBody] POApprovalAPI.Models.IndentApprovalRequest request)
+    public async Task<IActionResult> Approve([FromBody] IndentApprovalRequest request)
     {
-        using var connection = _database.CreateConnection();
-
-        foreach (var subCode in request.IndentSubCodes)
+        try
         {
-            await connection.ExecuteAsync(
-                @"UPDATE ApproveIndent
-              SET Status = 'Approved',
-                  ApprovalDate = GETDATE()
-              WHERE IndentSubCode = @subCode
-                AND ApprovalName = @username
-                AND Status = 'Pending'",
-                new
-                {
-                    subCode,
-                    username = request.Username
-                });
+            var result = await _indents.ApproveAsync(request);
+            if (!result.Success)
+                return BadRequest(new { success = false, message = result.Message });
 
-            await connection.ExecuteAsync(
-                @"UPDATE ItemInfo
-              SET Approved = 'Approved'
-              WHERE code = @subCode",
-                new
-                {
-                    subCode
-                });
+            return Ok(new { success = true, approvedItems = result.Count });
         }
-
-        return Ok(new
+        catch (Exception)
         {
-            success = true,
-            approvedItems = request.IndentSubCodes.Count
-        });
+            return StatusCode(500, new { success = false, message = "Could not approve indent." });
+        }
     }
 
     [HttpPost("reject")]
-    public async Task<IActionResult> Reject(
-        [FromBody] POApprovalAPI.Models.IndentApprovalRequest request)
+    public async Task<IActionResult> Reject([FromBody] IndentApprovalRequest request)
     {
-        using var connection = _database.CreateConnection();
-
-        foreach (var subCode in request.IndentSubCodes)
+        try
         {
-            await connection.ExecuteAsync(
-                @"UPDATE ApproveIndent
-              SET Status = 'Rejected',
-                  ApprovalDate = GETDATE()
-              WHERE IndentSubCode = @subCode
-                AND ApprovalName = @username
-                AND Status = 'Pending'",
-                new
-                {
-                    subCode,
-                    username = request.Username
-                });
+            var result = await _indents.RejectAsync(request);
+            if (!result.Success)
+                return BadRequest(new { success = false, message = result.Message });
+
+            return Ok(new { success = true, rejectedItems = result.Count });
         }
-
-        return Ok(new
+        catch (Exception)
         {
-            success = true,
-            rejectedItems = request.IndentSubCodes.Count
-        });
+            return StatusCode(500, new { success = false, message = "Could not reject indent." });
+        }
     }
 }
