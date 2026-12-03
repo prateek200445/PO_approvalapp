@@ -937,8 +937,9 @@ GROUP BY GROUPING SETS (
     {
         var asOf = dateTo.Date;
         var filterCompanies = !IsAllCompaniesSelection(company);
+        // v2: exact CompanyName IN-list (no fuzzy sibling expansion of Plastene units).
         var cacheKey =
-            $"sales-inventory-wh-item-v1|{NormalizeCompanyCacheKey(company)}";
+            $"sales-inventory-wh-item-v2|{NormalizeCompanyCacheKey(company)}";
 
         var rows = await CachedAsync(cacheKey, refresh, async () =>
         {
@@ -947,42 +948,13 @@ GROUP BY GROUPING SETS (
             List<string>? companyNames = null;
             if (filterCompanies)
             {
-                var selected = await ResolveSelectedCompaniesAsync(company);
+                // Picker values are exact FactoryInfo/WareHouse CompanyName strings.
+                // Do not fuzzy-expand "Plastene India Limited" into Unit-II / siblings.
+                var selected = await ResolveSelectedCompaniesExactAsync(company);
                 if (selected.Count == 0)
                     return new List<InventoryStockRow>();
 
-                // Expand to exact WareHouse/Item CompanyName values (fuzzy vs FactoryInfo).
-                var dbCompanies = (await connection.QueryAsync<string>(@"
-SELECT DISTINCT LTRIM(RTRIM(CompanyName))
-FROM (
-    SELECT CompanyName FROM WareHouse WITH (NOLOCK)
-    WHERE LTRIM(RTRIM(ISNULL(Deptt, N''))) IN (N'RM', N'SF', N'FG')
-      AND ISNULL(LTRIM(RTRIM(CompanyName)), N'') <> N''
-    UNION
-    SELECT CompanyName FROM Item WITH (NOLOCK)
-    WHERE LTRIM(RTRIM(ISNULL(Deptt, N''))) IN (N'RM', N'SF', N'FG')
-      AND ISNULL(LTRIM(RTRIM(CompanyName)), N'') <> N''
-) c",
-                    commandTimeout: QueryTimeoutSeconds)).ToList();
-
-                var matched = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var dbName in dbCompanies)
-                {
-                    foreach (var sel in selected)
-                    {
-                        if (dbName.Equals(sel, StringComparison.OrdinalIgnoreCase)
-                            || CompanyKeysMatch(dbName, sel))
-                        {
-                            matched.Add(dbName);
-                            break;
-                        }
-                    }
-                }
-
-                if (matched.Count == 0)
-                    return new List<InventoryStockRow>();
-
-                companyNames = NonEmptyInList(matched.ToList());
+                companyNames = NonEmptyInList(selected);
             }
 
             var companySql = filterCompanies
@@ -2919,6 +2891,48 @@ ORDER BY fi.Name")).ToList();
                 names.Add(token);
                 foreach (var name in universe.Where(n => CompanyKeysMatch(n, token)))
                     names.Add(name);
+            }
+        }
+
+        return names.ToList();
+    }
+
+    /// <summary>
+    /// Inventory company filter: exact names only.
+    /// Individual picker values pass through as-is (no CompanyKeysMatch sibling expansion).
+    /// G- groups expand to FactoryInfo members with that GroupName (exact), plus the
+    /// selected units if the user also ticks specific companies.
+    /// </summary>
+    private async Task<List<string>> ResolveSelectedCompaniesExactAsync(string company)
+    {
+        var factories = await GetFactoryRowsAsync();
+        var tokens = SplitCompanyTokens(company);
+        if (tokens.Count == 0 || tokens.Any(IsAllToken))
+        {
+            var salesNames = await GetSalesCompanyNamesAsync();
+            return factories
+                .Select(f => f.Name)
+                .Concat(salesNames)
+                .Where(n => n.Length > 0)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var token in tokens)
+        {
+            if (token.StartsWith("G-", StringComparison.OrdinalIgnoreCase))
+            {
+                var group = token[2..].Trim();
+                foreach (var factory in factories.Where(f =>
+                             f.GroupName.Equals(group, StringComparison.OrdinalIgnoreCase)))
+                    names.Add(factory.Name);
+            }
+            else
+            {
+                var exact = token.Trim();
+                if (exact.Length > 0)
+                    names.Add(exact);
             }
         }
 
