@@ -83,6 +83,7 @@ builder.Services.AddHostedService<DailyReportDigestBackgroundService>();
 builder.Services.AddScoped<DailyReportProcessorService>();
 builder.Services.AddScoped<EmailService>();
 builder.Services.AddScoped<PoApprovalService>();
+builder.Services.AddScoped<IndentApprovalService>();
 builder.Services.AddScoped<WorkOrderApprovalService>();
 builder.Services.AddScoped<AdvancePaymentService>();
 builder.Services.AddMemoryCache();
