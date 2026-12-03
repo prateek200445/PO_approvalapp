@@ -175,6 +175,8 @@ interface SalesFiltersProps {
   companiesLoading?: boolean;
   filters: SalesDashboardFilters;
   isRefreshing?: boolean;
+  /** Company Inventory page: company multi-select + as-on date + refresh only. */
+  inventoryMode?: boolean;
   onChange: (next: Partial<SalesDashboardFilters>) => void;
   onRefresh: () => void;
 }
@@ -199,6 +201,7 @@ export function SalesFilters({
   companiesLoading,
   filters,
   isRefreshing,
+  inventoryMode = false,
   onChange,
   onRefresh,
 }: SalesFiltersProps) {
@@ -252,6 +255,109 @@ export function SalesFilters({
     setCompanies,
     toggleCompany,
   };
+
+  const companyPicker = (
+    <div className="min-w-0 space-y-1.5">
+      <Label>Company</Label>
+      {isMobile ? (
+        <Sheet open={companySheetOpen} onOpenChange={setCompanySheetOpen}>
+          <SheetTrigger asChild>
+            <button
+              type="button"
+              disabled={companiesLoading}
+              aria-label="Select companies"
+              className="flex h-11 w-full touch-manipulation items-center justify-between gap-2 rounded-md border border-border bg-background px-3 text-left text-sm outline-none focus:border-ring focus:ring-2 focus:ring-ring/20 disabled:opacity-50"
+            >
+              <span className="min-w-0 truncate">{companyTriggerLabel}</span>
+              <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" />
+            </button>
+          </SheetTrigger>
+          <SheetContent
+            side="bottom"
+            className="flex max-h-[85dvh] flex-col gap-0 rounded-t-2xl p-0 pb-[env(safe-area-inset-bottom)]"
+          >
+            <SheetHeader className="border-b border-border px-4 py-3 text-left">
+              <SheetTitle>Select companies</SheetTitle>
+              <SheetDescription>
+                Tick one or more companies. Leave All Companies for the full group.
+              </SheetDescription>
+            </SheetHeader>
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-1 py-2">
+              <CompanyOptionList {...companyListProps} asButtons />
+            </div>
+            <div className="border-t border-border p-3">
+              <Button
+                type="button"
+                className="h-11 w-full touch-manipulation"
+                onClick={() => setCompanySheetOpen(false)}
+              >
+                Done
+              </Button>
+            </div>
+          </SheetContent>
+        </Sheet>
+      ) : (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              disabled={companiesLoading}
+              aria-label="Select companies"
+              className="flex h-11 w-full items-center justify-between gap-2 rounded-md border border-border bg-background px-3 text-left text-sm outline-none focus:border-ring focus:ring-2 focus:ring-ring/20 disabled:opacity-50"
+            >
+              <span className="min-w-0 truncate">{companyTriggerLabel}</span>
+              <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            align="start"
+            className="max-h-72 w-[var(--radix-dropdown-menu-trigger-width)] min-w-[16rem]"
+          >
+            <CompanyOptionList {...companyListProps} asButtons={false} />
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+      {!allSelected && selectedLabels.length > 0 && (
+        <p className="truncate text-[11px] text-muted-foreground sm:text-xs">
+          Selected: {selectedLabels.join(", ")}
+        </p>
+      )}
+    </div>
+  );
+
+  if (inventoryMode) {
+    return (
+      <section
+        className="card-3d rounded-2xl p-3 sm:p-4"
+        aria-label="Inventory filters"
+      >
+        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
+          <div className="min-w-0 flex-1 sm:min-w-[16rem]">{companyPicker}</div>
+          <div className="min-w-0 space-y-1.5 sm:w-44">
+            <Label htmlFor="inventory-as-on">As of (display)</Label>
+            <Input
+              id="inventory-as-on"
+              type="date"
+              value={filters.dateTo}
+              max={localIsoDate()}
+              onChange={(e) => onChange({ dateTo: e.target.value })}
+              className="h-11 bg-background text-sm"
+            />
+          </div>
+          <Button
+            type="button"
+            onClick={onRefresh}
+            disabled={isRefreshing}
+            className="h-11 w-full touch-manipulation sm:w-auto"
+            aria-label="Refresh inventory"
+          >
+            <RefreshCw className={cn("h-4 w-4", isRefreshing && "animate-spin")} />
+            Refresh
+          </Button>
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section
@@ -325,72 +431,7 @@ export function SalesFilters({
         </fieldset>
         )}
 
-        <div className="min-w-0 space-y-1.5">
-          <Label>Company</Label>
-          {isMobile ? (
-            <Sheet open={companySheetOpen} onOpenChange={setCompanySheetOpen}>
-              <SheetTrigger asChild>
-                <button
-                  type="button"
-                  disabled={companiesLoading}
-                  aria-label="Select companies"
-                  className="flex h-11 w-full touch-manipulation items-center justify-between gap-2 rounded-md border border-border bg-background px-3 text-left text-sm outline-none focus:border-ring focus:ring-2 focus:ring-ring/20 disabled:opacity-50"
-                >
-                  <span className="min-w-0 truncate">{companyTriggerLabel}</span>
-                  <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" />
-                </button>
-              </SheetTrigger>
-              <SheetContent
-                side="bottom"
-                className="flex max-h-[85dvh] flex-col gap-0 rounded-t-2xl p-0 pb-[env(safe-area-inset-bottom)]"
-              >
-                <SheetHeader className="border-b border-border px-4 py-3 text-left">
-                  <SheetTitle>Select companies</SheetTitle>
-                  <SheetDescription>
-                    Tick one or more companies. Leave All Companies for the full group.
-                  </SheetDescription>
-                </SheetHeader>
-                <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-1 py-2">
-                  <CompanyOptionList {...companyListProps} asButtons />
-                </div>
-                <div className="border-t border-border p-3">
-                  <Button
-                    type="button"
-                    className="h-11 w-full touch-manipulation"
-                    onClick={() => setCompanySheetOpen(false)}
-                  >
-                    Done
-                  </Button>
-                </div>
-              </SheetContent>
-            </Sheet>
-          ) : (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <button
-                  type="button"
-                  disabled={companiesLoading}
-                  aria-label="Select companies"
-                  className="flex h-11 w-full items-center justify-between gap-2 rounded-md border border-border bg-background px-3 text-left text-sm outline-none focus:border-ring focus:ring-2 focus:ring-ring/20 disabled:opacity-50"
-                >
-                  <span className="min-w-0 truncate">{companyTriggerLabel}</span>
-                  <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" />
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent
-                align="start"
-                className="max-h-72 w-[var(--radix-dropdown-menu-trigger-width)] min-w-[16rem]"
-              >
-                <CompanyOptionList {...companyListProps} asButtons={false} />
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
-          {!allSelected && selectedLabels.length > 0 && (
-            <p className="truncate text-[11px] text-muted-foreground sm:text-xs">
-              Selected: {selectedLabels.join(", ")}
-            </p>
-          )}
-        </div>
+        {companyPicker}
 
         <fieldset className="space-y-1.5">
           <legend className="text-sm font-medium leading-none">Period (Indian FY)</legend>
