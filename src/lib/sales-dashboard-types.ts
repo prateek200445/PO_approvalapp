@@ -5,7 +5,10 @@ export type SalesTrendPeriod = "Last 6 Months" | "Last 12 Months";
 export type SalesDashboardSection = "Sales" | "FIBC Production";
 
 /** In-page tab within the Sales section (Dashboard / Export analysis / Month on Month). */
-export type SalesDashboardSalesPage = "overview" | "export-analysis" | "month-on-month";
+export type SalesDashboardSalesPage =
+  | "overview"
+  | "export-analysis"
+  | "month-on-month";
 
 export interface SalesDashboardFilters {
   company: string;
@@ -122,6 +125,53 @@ export interface SalesMonthlyMomData {
   dateFrom: string;
   dateTo: string;
   includeIntercompany: boolean;
+  source: string;
+}
+
+export interface SalesInventoryCompanyItem {
+  companyName: string;
+  quantity: number;
+  valueLacs: number;
+  valueAmount: number;
+  itemCount: number;
+  /** RM qty (reuses amount field name from API). */
+  rawMaterialAmount: number;
+  packingAmount: number;
+  /** SF qty. */
+  wipAmount: number;
+  /** FG qty. */
+  finishedGoodsAmount: number;
+  tradedAmount: number;
+  storesAmount: number;
+  last30DaysConsumption: number;
+  noOfDays: number;
+}
+
+export interface SalesInventoryItemRow {
+  companyName: string;
+  itemCode: string;
+  itemName: string;
+  unit: string;
+  wareHouseName: string;
+  deptt: string;
+  category: string;
+  quantity: number;
+  rate: number;
+  valueAmount: number;
+  last30DaysConsumption: number;
+  noOfDays: number;
+}
+
+export interface SalesInventoryValuationData {
+  companies: SalesInventoryCompanyItem[];
+  items: SalesInventoryItemRow[];
+  companyCount: number;
+  itemCount: number;
+  totalQuantity: number;
+  totalValueLacs: number;
+  totalValueAmount: number;
+  asOfDate: string;
+  stockMonth: string;
   source: string;
 }
 

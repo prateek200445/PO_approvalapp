@@ -579,6 +579,75 @@ public class SalesDashboardController : ControllerBase
     }
 
     /// <summary>
+    /// Live company inventory from WareHouse ∪ Item (Store), Deptt RM/SF/FG.
+    /// Supports multi-company via the Sales Dashboard company filter.
+    /// </summary>
+    [HttpGet("inventory")]
+    public async Task<IActionResult> GetInventory(
+        [FromQuery] string company = "All Companies",
+        [FromQuery] DateTime? dateTo = null,
+        [FromQuery] bool refresh = false)
+    {
+        try
+        {
+            var to = ToCalendarDate(dateTo) ?? DateTime.Today;
+            var data = await _salesDashboard.GetInventoryValuationAsync(company, to, refresh);
+            return Ok(new
+            {
+                companies = data.Companies,
+                items = data.Items,
+                companyCount = data.CompanyCount,
+                itemCount = data.ItemCount,
+                totalQuantity = data.TotalQuantity,
+                totalValueLacs = data.TotalValueLacs,
+                totalValueAmount = data.TotalValueAmount,
+                company,
+                asOfDate = data.AsOfDate,
+                stockMonth = data.StockMonth,
+                source = data.Source,
+                note = "Live WareHouse ∪ Item stock (Deptt RM/SF/FG). Item.StkInHand appears as WareHouseName=Store. Multi-company via company filter.",
+            });
+        }
+        catch (Exception ex)
+        {
+            return StatusCode(500, new { message = ex.Message });
+        }
+    }
+
+    /// <summary>
+    /// Excel download for live inventory (By Company + By Item sheets).
+    /// </summary>
+    [HttpGet("inventory/excel")]
+    public async Task<IActionResult> GetInventoryExcel(
+        [FromQuery] string company = "All Companies",
+        [FromQuery] DateTime? dateTo = null,
+        [FromQuery] bool refresh = false)
+    {
+        try
+        {
+            var to = ToCalendarDate(dateTo) ?? DateTime.Today;
+            var data = await _salesDashboard.GetInventoryValuationAsync(company, to, refresh);
+            if (data.Companies.Count == 0 && data.Items.Count == 0)
+                return BadRequest(new { message = "Nothing to export for this selection." });
+
+            var bytes = SalesInventoryExcelBuilder.Build(data, company);
+            var fileName = $"Inventory_Valuation_{data.AsOfDate}.xlsx";
+            return File(
+                bytes,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                fileName);
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+        catch (Exception ex)
+        {
+            return StatusCode(500, new { message = ex.Message });
+        }
+    }
+
+    /// <summary>
     /// FIBC production month-on-month (BagPCS / BagWt) from VW_FIBCBagwiseProduction.
     /// </summary>
     [HttpGet("fibc-production-monthly")]

@@ -10,6 +10,9 @@ import type {
   FibcProductionMomData,
   SalesMonthlyMomData,
   SalesMonthlyMomMonthItem,
+  SalesInventoryCompanyItem,
+  SalesInventoryItemRow,
+  SalesInventoryValuationData,
 } from "@/lib/sales-dashboard-types";
 import { formatINR, formatMoneyAmount } from "@/lib/mock-data";
 
@@ -349,6 +352,103 @@ export async function downloadSalesMonthlyTrendExcel(filters: {
   const a = document.createElement("a");
   a.href = url;
   a.download = `${category}_MoM_${filters.dateFrom}_${filters.dateTo}.xlsx`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+function mapInventoryCompanies(
+  rows: Array<Record<string, unknown>>,
+): SalesInventoryCompanyItem[] {
+  return rows.map((r) => ({
+    companyName: str(r.companyName ?? r.CompanyName),
+    quantity: num(r.quantity ?? r.Quantity),
+    valueLacs: num(r.valueLacs ?? r.ValueLacs),
+    valueAmount: num(r.valueAmount ?? r.ValueAmount),
+    itemCount: num(r.itemCount ?? r.ItemCount),
+    rawMaterialAmount: num(r.rawMaterialAmount ?? r.RawMaterialAmount),
+    packingAmount: num(r.packingAmount ?? r.PackingAmount),
+    wipAmount: num(r.wipAmount ?? r.WipAmount),
+    finishedGoodsAmount: num(r.finishedGoodsAmount ?? r.FinishedGoodsAmount),
+    tradedAmount: num(r.tradedAmount ?? r.TradedAmount),
+    storesAmount: num(r.storesAmount ?? r.StoresAmount),
+    last30DaysConsumption: num(r.last30DaysConsumption ?? r.Last30DaysConsumption),
+    noOfDays: num(r.noOfDays ?? r.NoOfDays),
+  }));
+}
+
+function mapInventoryItems(rows: Array<Record<string, unknown>>): SalesInventoryItemRow[] {
+  return rows.map((r) => ({
+    companyName: str(r.companyName ?? r.CompanyName),
+    itemCode: str(r.itemCode ?? r.ItemCode),
+    itemName: str(r.itemName ?? r.ItemName),
+    unit: str(r.unit ?? r.Unit),
+    wareHouseName: str(r.wareHouseName ?? r.WareHouseName),
+    deptt: str(r.deptt ?? r.Deptt),
+    category: str(r.category ?? r.Category),
+    quantity: num(r.quantity ?? r.Quantity),
+    rate: num(r.rate ?? r.Rate),
+    valueAmount: num(r.valueAmount ?? r.ValueAmount),
+    last30DaysConsumption: num(r.last30DaysConsumption ?? r.Last30DaysConsumption),
+    noOfDays: num(r.noOfDays ?? r.NoOfDays),
+  }));
+}
+
+/** Live WareHouse ∪ Item stock (Deptt RM/SF/FG), multi-company. */
+export async function getSalesInventory(filters: {
+  company: string;
+  dateTo: string;
+  refresh?: boolean;
+}): Promise<SalesInventoryValuationData> {
+  const params = new URLSearchParams({
+    company: filters.company,
+    dateTo: filters.dateTo,
+    refresh: filters.refresh ? "true" : "false",
+  });
+  const response = await fetch(getSalesApiUrl(`/api/SalesDashboard/inventory?${params}`));
+  const payload = (await response.json()) as Record<string, unknown> & { message?: string };
+  if (!response.ok) {
+    throw new Error(payload.message || "Failed to load inventory valuation");
+  }
+  const companiesRaw = (payload.companies ?? payload.Companies ?? []) as Array<
+    Record<string, unknown>
+  >;
+  const itemsRaw = (payload.items ?? payload.Items ?? []) as Array<Record<string, unknown>>;
+  return {
+    companies: mapInventoryCompanies(companiesRaw),
+    items: mapInventoryItems(itemsRaw),
+    companyCount: num(payload.companyCount ?? payload.CompanyCount) || companiesRaw.length,
+    itemCount: num(payload.itemCount ?? payload.ItemCount) || itemsRaw.length,
+    totalQuantity: num(payload.totalQuantity ?? payload.TotalQuantity),
+    totalValueLacs: num(payload.totalValueLacs ?? payload.TotalValueLacs),
+    totalValueAmount: num(payload.totalValueAmount ?? payload.TotalValueAmount),
+    asOfDate: str(payload.asOfDate ?? payload.AsOfDate) || filters.dateTo,
+    stockMonth: str(payload.stockMonth ?? payload.StockMonth),
+    source: str(payload.source ?? payload.Source),
+  };
+}
+
+/** Excel download for inventory (By Company + By Item sheets). */
+export async function downloadSalesInventoryExcel(filters: {
+  company: string;
+  dateTo: string;
+  refresh?: boolean;
+}): Promise<void> {
+  const params = new URLSearchParams({
+    company: filters.company,
+    dateTo: filters.dateTo,
+    refresh: filters.refresh ? "true" : "false",
+  });
+  const response = await fetch(getSalesApiUrl(`/api/SalesDashboard/inventory/excel?${params}`));
+  if (!response.ok) {
+    const payload = (await response.json().catch(() => ({}))) as { message?: string };
+    throw new Error(payload.message || "Could not create the Excel file");
+  }
+  const url = URL.createObjectURL(await response.blob());
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `Inventory_Valuation_${filters.dateTo}.xlsx`;
   document.body.appendChild(a);
   a.click();
   a.remove();

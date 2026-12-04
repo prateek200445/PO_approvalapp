@@ -925,6 +925,201 @@ GROUP BY GROUPING SETS (
         };
     }
 
+    /// <summary>
+    /// Live company inventory from <c>WareHouse</c> ∪ <c>Item</c> (Store),
+    /// Deptt RM/SF/FG, qty &gt; 0. Multi-company via existing Sales Dashboard company filter
+    /// (comma-separated units / G- groups / All Companies).
+    /// </summary>
+    public async Task<SalesInventoryValuationDto> GetInventoryValuationAsync(
+        string company,
+        DateTime dateTo,
+        bool refresh = false)
+    {
+        var asOf = dateTo.Date;
+        var filterCompanies = !IsAllCompaniesSelection(company);
+        // v2: exact CompanyName IN-list (no fuzzy sibling expansion of Plastene units).
+        var cacheKey =
+            $"sales-inventory-wh-item-v2|{NormalizeCompanyCacheKey(company)}";
+
+        var rows = await CachedAsync(cacheKey, refresh, async () =>
+        {
+            using var connection = _database.CreateConnection();
+
+            List<string>? companyNames = null;
+            if (filterCompanies)
+            {
+                // Picker values are exact FactoryInfo/WareHouse CompanyName strings.
+                // Do not fuzzy-expand "Plastene India Limited" into Unit-II / siblings.
+                var selected = await ResolveSelectedCompaniesExactAsync(company);
+                if (selected.Count == 0)
+                    return new List<InventoryStockRow>();
+
+                companyNames = NonEmptyInList(selected);
+            }
+
+            var companySql = filterCompanies
+                ? "AND LTRIM(RTRIM(ISNULL(CompanyName, N''))) IN @CompanyNames"
+                : "";
+
+            var sql = $@"
+SELECT
+    LTRIM(RTRIM(CompanyName)) AS CompanyName,
+    LTRIM(RTRIM(ItemCode)) AS ItemCode,
+    MAX(LTRIM(RTRIM(ISNULL(ItemName, N'')))) AS ItemName,
+    LTRIM(RTRIM(ISNULL(Unit, N''))) AS Unit,
+    LTRIM(RTRIM(ISNULL(WareHouseName, N''))) AS WareHouseName,
+    MAX(LTRIM(RTRIM(ISNULL(Deptt, N'')))) AS Deptt,
+    SUM(CAST(ISNULL(StkInHand, 0) AS float)) AS Quantity
+FROM (
+    SELECT
+        CompanyName, ItemCode, ItemName, Unit, Deptt, GroupName, SubGroupName,
+        WareHouseName, StkInHand
+    FROM WareHouse WITH (NOLOCK)
+    WHERE LTRIM(RTRIM(ISNULL(Deptt, N''))) IN (N'RM', N'SF', N'FG')
+      {companySql}
+
+    UNION ALL
+
+    SELECT
+        CompanyName, ItemCode, ItemName, Unit, Deptt, GroupName, SubGroupName,
+        N'Store' AS WareHouseName, StkInHand
+    FROM Item WITH (NOLOCK)
+    WHERE LTRIM(RTRIM(ISNULL(Deptt, N''))) IN (N'RM', N'SF', N'FG')
+      {companySql}
+) t
+GROUP BY
+    LTRIM(RTRIM(CompanyName)),
+    LTRIM(RTRIM(ItemCode)),
+    LTRIM(RTRIM(ISNULL(WareHouseName, N''))),
+    LTRIM(RTRIM(ISNULL(Unit, N'')))
+HAVING SUM(CAST(ISNULL(StkInHand, 0) AS float)) > 0
+ORDER BY Quantity DESC";
+
+            var queryParams = filterCompanies
+                ? (object)new { CompanyNames = companyNames }
+                : new { };
+
+            return (await connection.QueryAsync<InventoryStockRow>(
+                sql,
+                queryParams,
+                commandTimeout: QueryTimeoutSeconds)).ToList();
+        }, TimeSpan.FromMinutes(30));
+
+        return BuildInventoryFromWarehouseItem(rows, asOf);
+    }
+
+    private static SalesInventoryValuationDto BuildInventoryFromWarehouseItem(
+        List<InventoryStockRow> rows,
+        DateTime asOf)
+    {
+        static string MapDepttBucket(string deptt)
+        {
+            var d = (deptt ?? "").Trim();
+            if (d.Equals("RM", StringComparison.OrdinalIgnoreCase))
+                return "RawMaterial";
+            if (d.Equals("SF", StringComparison.OrdinalIgnoreCase))
+                return "WIP";
+            if (d.Equals("FG", StringComparison.OrdinalIgnoreCase))
+                return "FinishedGoods";
+            return d;
+        }
+
+        var items = rows
+            .Select(r =>
+            {
+                var qty = Math.Round(r.Quantity, 4);
+                var bucket = MapDepttBucket(r.Deptt);
+                return new SalesInventoryItemDto
+                {
+                    CompanyName = (r.CompanyName ?? "").Trim(),
+                    ItemCode = (r.ItemCode ?? "").Trim(),
+                    ItemName = (r.ItemName ?? "").Trim(),
+                    Unit = (r.Unit ?? "").Trim(),
+                    WareHouseName = (r.WareHouseName ?? "").Trim(),
+                    Deptt = (r.Deptt ?? "").Trim(),
+                    Category = bucket,
+                    Quantity = qty,
+                    Rate = 0,
+                    ValueAmount = 0,
+                    Last30DaysConsumption = 0,
+                    NoOfDays = 0,
+                };
+            })
+            .OrderByDescending(r => r.Quantity)
+            .ThenBy(r => r.CompanyName, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(r => r.ItemCode, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(r => r.WareHouseName, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var byCompany = items
+            .GroupBy(r => r.CompanyName, StringComparer.OrdinalIgnoreCase)
+            .Select(g =>
+            {
+                double DeptQty(string key) => g
+                    .Where(x => x.Category.Equals(key, StringComparison.OrdinalIgnoreCase))
+                    .Sum(x => x.Quantity);
+
+                var raw = DeptQty("RawMaterial");
+                var wip = DeptQty("WIP");
+                var fg = DeptQty("FinishedGoods");
+                var totalQty = g.Sum(x => x.Quantity);
+
+                return new SalesInventoryCompanyDto
+                {
+                    CompanyName = g.Key,
+                    Quantity = Math.Round(totalQty, 4),
+                    ValueAmount = 0,
+                    ValueLacs = 0,
+                    RawMaterialAmount = Math.Round(raw, 4),
+                    PackingAmount = 0,
+                    WipAmount = Math.Round(wip, 4),
+                    FinishedGoodsAmount = Math.Round(fg, 4),
+                    TradedAmount = 0,
+                    StoresAmount = 0,
+                    RawMaterialLacs = 0,
+                    PackingLacs = 0,
+                    WipLacs = 0,
+                    FinishedGoodsLacs = 0,
+                    TradedLacs = 0,
+                    StoresLacs = 0,
+                    ItemCount = g.Select(x => x.ItemCode).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
+                    Last30DaysConsumption = 0,
+                    NoOfDays = 0,
+                };
+            })
+            .OrderByDescending(r => r.Quantity)
+            .ThenBy(r => r.CompanyName, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        return new SalesInventoryValuationDto
+        {
+            Companies = byCompany,
+            Items = items,
+            CompanyCount = byCompany.Count,
+            ItemCount = items.Count,
+            TotalQuantity = Math.Round(byCompany.Sum(r => r.Quantity), 4),
+            TotalValueLacs = 0,
+            TotalValueAmount = 0,
+            AsOfDate = asOf.ToString("yyyy-MM-dd"),
+            StockMonth = asOf.ToString("yyyy-MM-dd"),
+            Source = "WareHouse ∪ Item (Deptt RM/SF/FG, Store from Item)",
+        };
+    }
+
+    private static string NormalizeCompanyCacheKey(string company) =>
+        string.IsNullOrWhiteSpace(company) ? "all" : company.Trim().ToLowerInvariant();
+
+    private sealed class InventoryStockRow
+    {
+        public string CompanyName { get; set; } = "";
+        public string ItemCode { get; set; } = "";
+        public string ItemName { get; set; } = "";
+        public string Unit { get; set; } = "";
+        public string WareHouseName { get; set; } = "";
+        public string Deptt { get; set; } = "";
+        public double Quantity { get; set; }
+    }
+
     private Task<List<MonthlyEbidtaLeaf>> GetOrLoadMonthlyLeavesAsync(
         string category,
         DateTime dateFrom,
@@ -2702,6 +2897,48 @@ ORDER BY fi.Name")).ToList();
         return names.ToList();
     }
 
+    /// <summary>
+    /// Inventory company filter: exact names only.
+    /// Individual picker values pass through as-is (no CompanyKeysMatch sibling expansion).
+    /// G- groups expand to FactoryInfo members with that GroupName (exact), plus the
+    /// selected units if the user also ticks specific companies.
+    /// </summary>
+    private async Task<List<string>> ResolveSelectedCompaniesExactAsync(string company)
+    {
+        var factories = await GetFactoryRowsAsync();
+        var tokens = SplitCompanyTokens(company);
+        if (tokens.Count == 0 || tokens.Any(IsAllToken))
+        {
+            var salesNames = await GetSalesCompanyNamesAsync();
+            return factories
+                .Select(f => f.Name)
+                .Concat(salesNames)
+                .Where(n => n.Length > 0)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var token in tokens)
+        {
+            if (token.StartsWith("G-", StringComparison.OrdinalIgnoreCase))
+            {
+                var group = token[2..].Trim();
+                foreach (var factory in factories.Where(f =>
+                             f.GroupName.Equals(group, StringComparison.OrdinalIgnoreCase)))
+                    names.Add(factory.Name);
+            }
+            else
+            {
+                var exact = token.Trim();
+                if (exact.Length > 0)
+                    names.Add(exact);
+            }
+        }
+
+        return names.ToList();
+    }
+
     private async Task<IReadOnlyList<string>> GetSalesCompanyNamesAsync()
     {
         if (_cache.TryGetValue("sales-ebidta-companies", out List<string>? cached) && cached != null)
@@ -3283,6 +3520,59 @@ public class SalesMonthlyMomMonthDto
     public double AverageRate { get; set; }
     public double AmountChangePercent { get; set; }
     public double QuantityChangePercent { get; set; }
+}
+
+public class SalesInventoryValuationDto
+{
+    public List<SalesInventoryCompanyDto> Companies { get; set; } = new();
+    public List<SalesInventoryItemDto> Items { get; set; } = new();
+    public int CompanyCount { get; set; }
+    public int ItemCount { get; set; }
+    public double TotalQuantity { get; set; }
+    public double TotalValueLacs { get; set; }
+    public double TotalValueAmount { get; set; }
+    public string AsOfDate { get; set; } = "";
+    public string StockMonth { get; set; } = "";
+    public string Source { get; set; } = "WareHouse (StkInHand × Rate)";
+}
+
+public class SalesInventoryItemDto
+{
+    public string CompanyName { get; set; } = "";
+    public string ItemCode { get; set; } = "";
+    public string ItemName { get; set; } = "";
+    public string Unit { get; set; } = "";
+    public string WareHouseName { get; set; } = "";
+    public string Deptt { get; set; } = "";
+    public string Category { get; set; } = "";
+    public double Quantity { get; set; }
+    public double Rate { get; set; }
+    public double ValueAmount { get; set; }
+    public double Last30DaysConsumption { get; set; }
+    public double NoOfDays { get; set; }
+}
+
+public class SalesInventoryCompanyDto
+{
+    public string CompanyName { get; set; } = "";
+    public double Quantity { get; set; }
+    public double ValueLacs { get; set; }
+    public double ValueAmount { get; set; }
+    public int ItemCount { get; set; }
+    public double RawMaterialLacs { get; set; }
+    public double PackingLacs { get; set; }
+    public double WipLacs { get; set; }
+    public double FinishedGoodsLacs { get; set; }
+    public double TradedLacs { get; set; }
+    public double StoresLacs { get; set; }
+    public double RawMaterialAmount { get; set; }
+    public double PackingAmount { get; set; }
+    public double WipAmount { get; set; }
+    public double FinishedGoodsAmount { get; set; }
+    public double TradedAmount { get; set; }
+    public double StoresAmount { get; set; }
+    public double Last30DaysConsumption { get; set; }
+    public double NoOfDays { get; set; }
 }
 
 public class FibcProductionMomDto

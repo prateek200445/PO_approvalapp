@@ -46,6 +46,7 @@ import { Route as AppDashboardRouteImport } from './routes/_app/dashboard'
 import { Route as AppDailyReportsRouteImport } from './routes/_app/daily-reports'
 import { Route as AppDailyProductionRouteImport } from './routes/_app/daily-production'
 import { Route as AppCustomReportRouteImport } from './routes/_app/custom-report'
+import { Route as AppCompanyInventoryRouteImport } from './routes/_app/company-inventory'
 import { Route as AppCmaRouteImport } from './routes/_app/cma'
 import { Route as AppBomRouteImport } from './routes/_app/bom'
 import { Route as AppBankStatementImportRouteImport } from './routes/_app/bank-statement-import'
@@ -263,6 +264,11 @@ const AppCustomReportRoute = AppCustomReportRouteImport.update({
   path: '/custom-report',
   getParentRoute: () => AppRoute,
 } as any)
+const AppCompanyInventoryRoute = AppCompanyInventoryRouteImport.update({
+  id: '/company-inventory',
+  path: '/company-inventory',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppCmaRoute = AppCmaRouteImport.update({
   id: '/cma',
   path: '/cma',
@@ -440,6 +446,7 @@ export interface FileRoutesByFullPath {
   '/bank-statement-import': typeof AppBankStatementImportRoute
   '/bom': typeof AppBomRouteWithChildren
   '/cma': typeof AppCmaRoute
+  '/company-inventory': typeof AppCompanyInventoryRoute
   '/custom-report': typeof AppCustomReportRoute
   '/daily-production': typeof AppDailyProductionRoute
   '/daily-reports': typeof AppDailyReportsRoute
@@ -509,6 +516,7 @@ export interface FileRoutesByTo {
   '/bank-sales-profile': typeof AppBankSalesProfileRoute
   '/bank-statement-import': typeof AppBankStatementImportRoute
   '/cma': typeof AppCmaRoute
+  '/company-inventory': typeof AppCompanyInventoryRoute
   '/custom-report': typeof AppCustomReportRoute
   '/daily-production': typeof AppDailyProductionRoute
   '/daily-reports': typeof AppDailyReportsRoute
@@ -581,6 +589,7 @@ export interface FileRoutesById {
   '/_app/bank-statement-import': typeof AppBankStatementImportRoute
   '/_app/bom': typeof AppBomRouteWithChildren
   '/_app/cma': typeof AppCmaRoute
+  '/_app/company-inventory': typeof AppCompanyInventoryRoute
   '/_app/custom-report': typeof AppCustomReportRoute
   '/_app/daily-production': typeof AppDailyProductionRoute
   '/_app/daily-reports': typeof AppDailyReportsRoute
@@ -653,6 +662,7 @@ export interface FileRouteTypes {
     | '/bank-statement-import'
     | '/bom'
     | '/cma'
+    | '/company-inventory'
     | '/custom-report'
     | '/daily-production'
     | '/daily-reports'
@@ -722,6 +732,7 @@ export interface FileRouteTypes {
     | '/bank-sales-profile'
     | '/bank-statement-import'
     | '/cma'
+    | '/company-inventory'
     | '/custom-report'
     | '/daily-production'
     | '/daily-reports'
@@ -793,6 +804,7 @@ export interface FileRouteTypes {
     | '/_app/bank-statement-import'
     | '/_app/bom'
     | '/_app/cma'
+    | '/_app/company-inventory'
     | '/_app/custom-report'
     | '/_app/daily-production'
     | '/_app/daily-reports'
@@ -1122,6 +1134,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppCustomReportRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/company-inventory': {
+      id: '/_app/company-inventory'
+      path: '/company-inventory'
+      fullPath: '/company-inventory'
+      preLoaderRoute: typeof AppCompanyInventoryRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/cma': {
       id: '/_app/cma'
       path: '/cma'
@@ -1426,6 +1445,7 @@ interface AppRouteChildren {
   AppBankStatementImportRoute: typeof AppBankStatementImportRoute
   AppBomRoute: typeof AppBomRouteWithChildren
   AppCmaRoute: typeof AppCmaRoute
+  AppCompanyInventoryRoute: typeof AppCompanyInventoryRoute
   AppCustomReportRoute: typeof AppCustomReportRoute
   AppDailyProductionRoute: typeof AppDailyProductionRoute
   AppDailyReportsRoute: typeof AppDailyReportsRoute
@@ -1479,6 +1499,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppBankStatementImportRoute: AppBankStatementImportRoute,
   AppBomRoute: AppBomRouteWithChildren,
   AppCmaRoute: AppCmaRoute,
+  AppCompanyInventoryRoute: AppCompanyInventoryRoute,
   AppCustomReportRoute: AppCustomReportRoute,
   AppDailyProductionRoute: AppDailyProductionRoute,
   AppDailyReportsRoute: AppDailyReportsRoute,
