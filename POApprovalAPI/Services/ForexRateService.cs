@@ -40,6 +40,9 @@ public sealed class ForexRateService
     public Task<ForexRate> GetGbpInrAsync(DateTime asOf, CancellationToken ct = default) =>
         GetRateAsync("GBP", "INR", asOf, ct);
 
+    public Task<ForexRate> GetInrRateAsync(string currency, DateTime asOf, CancellationToken ct = default) =>
+        GetRateAsync(currency.Trim().ToUpperInvariant(), "INR", asOf, ct);
+
     private async Task<ForexRate> GetRateAsync(
         string baseCurrency,
         string quoteCurrency,

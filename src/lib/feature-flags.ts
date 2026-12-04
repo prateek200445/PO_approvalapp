@@ -30,6 +30,15 @@ export function canAccessGstBillReco(username?: string | null): boolean {
   return GST_BILL_RECO_ALLOWED_USERS.some((u) => u.toLowerCase() === key);
 }
 
+/** Prakash's PO/WO approval dashboard. Keep in sync with appsettings.json → ApprovalInsights:AllowedUsers. */
+export const APPROVAL_INSIGHTS_USERS = ["prakash"] as const;
+
+export function canAccessApprovalInsights(username?: string | null): boolean {
+  if (!username) return false;
+  const key = username.trim().toLowerCase();
+  return APPROVAL_INSIGHTS_USERS.some((u) => u.toLowerCase() === key);
+}
+
 /**
  * HR Reports full access (see all employees / leave approve / leave credit / policy).
  * Keep in sync with POApprovalAPI appsettings.json → HrReports:FullAccessUsers.

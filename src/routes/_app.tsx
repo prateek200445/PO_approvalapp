@@ -2,7 +2,6 @@ import { createFileRoute, isRedirect, redirect } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { AppShell } from "@/components/AppShell";
-import { HrCelebrationsPopup } from "@/components/HrCelebrationsPopup";
 import {
   getExportBillOverdueCompanies,
   getExportBillOverdueGroups,
@@ -90,10 +89,5 @@ function AppLayout() {
     });
   }, [queryClient]);
 
-  return (
-    <>
-      <AppShell />
-      <HrCelebrationsPopup />
-    </>
-  );
+  return <AppShell />;
 }

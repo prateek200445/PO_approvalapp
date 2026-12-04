@@ -52,6 +52,7 @@ import { Route as AppBankStatementImportRouteImport } from './routes/_app/bank-s
 import { Route as AppBankSalesProfileRouteImport } from './routes/_app/bank-sales-profile'
 import { Route as AppBankRequirementsRouteImport } from './routes/_app/bank-requirements'
 import { Route as AppAssistantRouteImport } from './routes/_app/assistant'
+import { Route as AppApprovalInsightsRouteImport } from './routes/_app/approval-insights'
 import { Route as AppAdvancePaymentsRouteImport } from './routes/_app/advance-payments'
 import { Route as AppBomIndexRouteImport } from './routes/_app/bom.index'
 import { Route as AppWorkorderPoNoRouteImport } from './routes/_app/workorder.$poNo'
@@ -292,6 +293,11 @@ const AppAssistantRoute = AppAssistantRouteImport.update({
   path: '/assistant',
   getParentRoute: () => AppRoute,
 } as any)
+const AppApprovalInsightsRoute = AppApprovalInsightsRouteImport.update({
+  id: '/approval-insights',
+  path: '/approval-insights',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppAdvancePaymentsRoute = AppAdvancePaymentsRouteImport.update({
   id: '/advance-payments',
   path: '/advance-payments',
@@ -427,6 +433,7 @@ const AppAdvancePaymentPaymentNoRoute =
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/advance-payments': typeof AppAdvancePaymentsRoute
+  '/approval-insights': typeof AppApprovalInsightsRoute
   '/assistant': typeof AppAssistantRoute
   '/bank-requirements': typeof AppBankRequirementsRoute
   '/bank-sales-profile': typeof AppBankSalesProfileRoute
@@ -496,6 +503,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/advance-payments': typeof AppAdvancePaymentsRoute
+  '/approval-insights': typeof AppApprovalInsightsRoute
   '/assistant': typeof AppAssistantRoute
   '/bank-requirements': typeof AppBankRequirementsRoute
   '/bank-sales-profile': typeof AppBankSalesProfileRoute
@@ -566,6 +574,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/_app': typeof AppRouteWithChildren
   '/_app/advance-payments': typeof AppAdvancePaymentsRoute
+  '/_app/approval-insights': typeof AppApprovalInsightsRoute
   '/_app/assistant': typeof AppAssistantRoute
   '/_app/bank-requirements': typeof AppBankRequirementsRoute
   '/_app/bank-sales-profile': typeof AppBankSalesProfileRoute
@@ -637,6 +646,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/advance-payments'
+    | '/approval-insights'
     | '/assistant'
     | '/bank-requirements'
     | '/bank-sales-profile'
@@ -706,6 +716,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/advance-payments'
+    | '/approval-insights'
     | '/assistant'
     | '/bank-requirements'
     | '/bank-sales-profile'
@@ -775,6 +786,7 @@ export interface FileRouteTypes {
     | '/'
     | '/_app'
     | '/_app/advance-payments'
+    | '/_app/approval-insights'
     | '/_app/assistant'
     | '/_app/bank-requirements'
     | '/_app/bank-sales-profile'
@@ -1152,6 +1164,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppAssistantRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/approval-insights': {
+      id: '/_app/approval-insights'
+      path: '/approval-insights'
+      fullPath: '/approval-insights'
+      preLoaderRoute: typeof AppApprovalInsightsRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/advance-payments': {
       id: '/_app/advance-payments'
       path: '/advance-payments'
@@ -1400,6 +1419,7 @@ const AppTdsRouteWithChildren =
 
 interface AppRouteChildren {
   AppAdvancePaymentsRoute: typeof AppAdvancePaymentsRoute
+  AppApprovalInsightsRoute: typeof AppApprovalInsightsRoute
   AppAssistantRoute: typeof AppAssistantRoute
   AppBankRequirementsRoute: typeof AppBankRequirementsRoute
   AppBankSalesProfileRoute: typeof AppBankSalesProfileRoute
@@ -1452,6 +1472,7 @@ interface AppRouteChildren {
 
 const AppRouteChildren: AppRouteChildren = {
   AppAdvancePaymentsRoute: AppAdvancePaymentsRoute,
+  AppApprovalInsightsRoute: AppApprovalInsightsRoute,
   AppAssistantRoute: AppAssistantRoute,
   AppBankRequirementsRoute: AppBankRequirementsRoute,
   AppBankSalesProfileRoute: AppBankSalesProfileRoute,

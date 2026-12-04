@@ -32,6 +32,7 @@ import {
   BadgePercent,
   Truck,
   Upload,
+  TrendingUp,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { useEffect, useLayoutEffect, useState, type ComponentType } from "react";
@@ -43,6 +44,7 @@ import { AssistantShellSkeleton } from "@/components/chat/AssistantShellSkeleton
 import {
   allowedPathsFor,
   BILL_PAYMENT_ENTRY_ENABLED,
+  canAccessApprovalInsights,
   canAccessExhibitionLeads,
   canAccessOrderBookSummary,
   canOperateGate,
@@ -60,6 +62,7 @@ type AppPath =
   | "/payments"
   | "/advance-payments"
   | "/indents"
+  | "/approval-insights"
   | "/sales-dashboard"
   | "/bank-requirements"
   | "/order-book-summary"
@@ -248,6 +251,16 @@ export function AppShell() {
       match: (p) => p.startsWith("/indent"),
       badge: "indent",
     },
+    ...(canAccessApprovalInsights(user?.username)
+      ? [
+          {
+            to: "/approval-insights" as const,
+            icon: TrendingUp,
+            label: "Approval Insights",
+            match: (p: string) => p.startsWith("/approval-insights"),
+          },
+        ]
+      : []),
   ];
 
   const reportNav: NavItem[] = [
