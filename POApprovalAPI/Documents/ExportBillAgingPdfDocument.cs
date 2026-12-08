@@ -157,6 +157,7 @@ public sealed class ExportBillAgingPdfDocument : IDocument
                 }
                 foreach (var _ in _report.Buckets)
                     c.RelativeColumn(1.0f);
+                c.RelativeColumn(1.0f); // On Account
                 c.RelativeColumn(1.2f);
             });
 
@@ -178,6 +179,7 @@ public sealed class ExportBillAgingPdfDocument : IDocument
                 }
                 foreach (var bucket in _report.Buckets)
                     Head(ExportBillOverdueService.AgingBucketHeading(bucket.Label), true);
+                Head("On Account", true);
                 Head("Total", true);
             });
 
@@ -210,6 +212,7 @@ public sealed class ExportBillAgingPdfDocument : IDocument
                     var amt = i < line.Amounts.Length ? line.Amounts[i] : 0;
                     Cell(amt == 0 ? "—" : Money(amt), true);
                 }
+                Cell(line.OnAccountAmount == 0 ? "—" : Money(line.OnAccountAmount), true);
                 Cell(Money(line.Total), true, true);
             }
 
@@ -234,6 +237,7 @@ public sealed class ExportBillAgingPdfDocument : IDocument
                 }
                 foreach (var bucket in section.Buckets)
                     TotalCell(Money(bucket.PendingAmount), true);
+                TotalCell(Money(section.Customers.Sum(c => c.OnAccountAmount)), true);
                 TotalCell(Money(section.TotalPending), true);
             }
         });
@@ -243,7 +247,7 @@ public sealed class ExportBillAgingPdfDocument : IDocument
     {
         container.Row(row =>
         {
-            row.RelativeItem().Text("Confidential · Bill-date aging · IC excluded · slabs 1–30…91–120, 121+").FontSize(7).FontColor("#5B6B7C");
+            row.RelativeItem().Text("Confidential · Bill-date aging · On Account subtracts · slabs 1–30…91–120, 121+").FontSize(7).FontColor("#5B6B7C");
             row.RelativeItem().AlignRight().Text(text =>
             {
                 text.Span("Page ").FontSize(7).FontColor("#5B6B7C");

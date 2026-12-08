@@ -43,6 +43,11 @@ obj/
 **/Publish/
 **/launchSettings.json
 
+# Local API probe/rebuild outputs (nesting these fills the disk quickly)
+POApprovalAPI/bin_verify*/
+POApprovalAPI/**/bin_verify*/
+.cursor/api-build/
+
 .vercel/
 
 # CMA source workbooks (large; extracts live in src/lib/cma-data.ts)

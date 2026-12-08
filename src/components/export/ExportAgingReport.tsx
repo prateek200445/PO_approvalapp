@@ -16,15 +16,17 @@ import {
 } from "@/components/ui/table";
 
 const BUCKET_TONES = [
+  { bar: "bg-muted-foreground", tone: "bg-muted text-muted-foreground border-border", fill: "bg-muted-foreground/70" },
   { bar: "bg-success", tone: "bg-success/15 text-success border-success/25", fill: "bg-success" },
   { bar: "bg-primary", tone: "bg-primary/15 text-primary border-primary/25", fill: "bg-primary" },
   { bar: "bg-warning", tone: "bg-warning/15 text-warning border-warning/25", fill: "bg-warning" },
-  { bar: "bg-warning", tone: "bg-warning/20 text-warning border-warning/30", fill: "bg-warning/80" },
   { bar: "bg-destructive", tone: "bg-destructive/15 text-destructive border-destructive/25", fill: "bg-destructive" },
 ];
 
 function bucketHeading(label: string): string {
-  return `${label} days`;
+  const t = label.trim();
+  if (/days$/i.test(t)) return t;
+  return `${t} days`;
 }
 
 function moneyOrDash(n: number): string {
@@ -51,6 +53,8 @@ function matchesSearch(row: ExportAgingCustomer, query: string, companyColumns: 
     formatBillAmount(row.total),
     String(Math.round(row.total)),
     ...row.amounts.flatMap((n) => [formatBillAmount(n), String(Math.round(n))]),
+    formatBillAmount(row.onAccountAmount),
+    String(Math.round(row.onAccountAmount)),
     ...row.companyAmounts.flatMap((n, i) => [
       companyColumns[i] ?? "",
       formatBillAmount(n),
@@ -154,7 +158,7 @@ export function ExportAgingReportView({
     1 +
     (pivotCompanies ? companyColumns.length : 0) +
     buckets.length +
-    2; // bills + total
+    3; // bills + on account + total
 
   if (loading && !report) {
     return (
@@ -282,6 +286,10 @@ export function ExportAgingReportView({
                             <dd className="tabular-nums font-medium">{moneyOrDash(row.amounts[bi] ?? 0)}</dd>
                           </div>
                         ))}
+                        <div className="flex justify-between gap-2">
+                          <dt className="text-muted-foreground">On Account</dt>
+                          <dd className="tabular-nums font-medium">{moneyOrDash(row.onAccountAmount)}</dd>
+                        </div>
                         <div className="col-span-2 flex justify-between border-t border-border pt-1.5 text-[11px] text-muted-foreground">
                           <dt>{row.billCount} bills</dt>
                           <dd>Total ₹ {formatBillAmount(row.total)}</dd>
@@ -320,6 +328,9 @@ export function ExportAgingReportView({
                     {bucketHeading(bucket.label)}
                   </TableHead>
                 ))}
+                <TableHead className="sticky top-0 z-20 whitespace-nowrap border-b border-border bg-card text-right">
+                  On Account
+                </TableHead>
                 <TableHead className="sticky top-0 z-20 border-b border-border bg-card text-right">Total (₹)</TableHead>
               </TableRow>
             </TableHeader>
@@ -362,6 +373,9 @@ export function ExportAgingReportView({
                             {moneyOrDash(row.amounts[bi] ?? 0)}
                           </TableCell>
                         ))}
+                        <TableCell className="whitespace-nowrap text-right tabular-nums">
+                          {moneyOrDash(row.onAccountAmount)}
+                        </TableCell>
                         <TableCell className="whitespace-nowrap text-right font-semibold tabular-nums">
                           {formatBillAmount(row.total)}
                         </TableCell>
@@ -389,6 +403,11 @@ export function ExportAgingReportView({
                             {formatBillAmount(bucket.pendingAmount)}
                           </TableCell>
                         ))}
+                        <TableCell className="whitespace-nowrap text-right tabular-nums">
+                          {formatBillAmount(
+                            section.customers.reduce((acc, row) => acc + (row.onAccountAmount ?? 0), 0),
+                          )}
+                        </TableCell>
                         <TableCell className="whitespace-nowrap text-right tabular-nums">
                           {formatBillAmount(section.totalPending)}
                         </TableCell>
@@ -419,6 +438,11 @@ export function ExportAgingReportView({
                       {formatBillAmount(bucket.pendingAmount)}
                     </TableCell>
                   ))}
+                  <TableCell className="whitespace-nowrap text-right tabular-nums">
+                    {formatBillAmount(
+                      visibleCustomers.reduce((acc, row) => acc + (row.onAccountAmount ?? 0), 0),
+                    )}
+                  </TableCell>
                   <TableCell className="whitespace-nowrap text-right tabular-nums">
                     {formatBillAmount(totalPending)}
                   </TableCell>

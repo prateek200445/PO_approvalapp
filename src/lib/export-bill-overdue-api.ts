@@ -52,6 +52,8 @@ export interface ExportAgingCustomer {
   customerName: string;
   companyAmounts: number[];
   amounts: number[];
+  /** Unallocated On Account pending (usually credit); included in total. */
+  onAccountAmount: number;
   total: number;
   billCount: number;
 }
@@ -270,6 +272,7 @@ export async function getExportBillAging(filters: {
       customerName: str(c.customerName ?? c.CustomerName),
       companyAmounts: companyAmountsRaw.map((n) => num(n)),
       amounts: amountsRaw.map((n) => num(n)),
+      onAccountAmount: num(c.onAccountAmount ?? c.OnAccountAmount),
       total: num(c.total ?? c.Total),
       billCount: num(c.billCount ?? c.BillCount),
     };
