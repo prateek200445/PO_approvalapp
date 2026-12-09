@@ -103,19 +103,21 @@ public class ExportBillOverdueController : ControllerBase
         [FromQuery] DateTime? dateFrom = null,
         [FromQuery] DateTime? asOf = null,
         [FromQuery] string groupName = ExportBillOverdueService.DefaultGroupName,
-        [FromQuery] bool refresh = false)
+        [FromQuery] bool refresh = false,
+        [FromQuery] bool applyJv = true)
     {
         try
         {
             var through = asOf ?? DateTime.Today;
             var from = dateFrom ?? ExportBillOverdueService.FinancialYearStart(through);
-            var result = await _service.GetAgingReportAsync(company, through, groupName, refresh, from);
+            var result = await _service.GetAgingReportAsync(company, through, groupName, refresh, from, applyJv);
             return Ok(new
             {
                 company = result.Company,
                 dateFrom = result.DateFrom,
                 asOf = result.AsOf,
                 groupName = result.GroupName,
+                applyJv = result.ApplyJv,
                 totalPending = result.TotalPending,
                 totalBills = result.TotalBills,
                 buckets = result.Buckets,
@@ -185,13 +187,14 @@ public class ExportBillOverdueController : ControllerBase
         [FromQuery] string company = "All Companies",
         [FromQuery] DateTime? dateFrom = null,
         [FromQuery] DateTime? asOf = null,
-        [FromQuery] string groupName = ExportBillOverdueService.DefaultGroupName)
+        [FromQuery] string groupName = ExportBillOverdueService.DefaultGroupName,
+        [FromQuery] bool applyJv = true)
     {
         try
         {
             var through = asOf ?? DateTime.Today;
             var from = dateFrom ?? ExportBillOverdueService.FinancialYearStart(through);
-            var bytes = await _service.BuildAgingPdfAsync(company, through, groupName, from);
+            var bytes = await _service.BuildAgingPdfAsync(company, through, groupName, from, applyJv);
             return File(bytes, "application/pdf", $"export-bill-aging-{through:yyyy-MM-dd}.pdf");
         }
         catch (Exception)

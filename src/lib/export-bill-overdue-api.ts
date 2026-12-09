@@ -71,6 +71,7 @@ export interface ExportAgingReport {
   dateFrom: string;
   asOf: string;
   groupName: string;
+  applyJv?: boolean;
   totalPending: number;
   totalBills: number;
   buckets: ExportAgingBucket[];
@@ -237,12 +238,15 @@ export async function getExportBillAging(filters: {
   asOf: string;
   groupName: string;
   refresh?: boolean;
+  /** When true (default), Journal / JV lines up to To date are included. */
+  applyJv?: boolean;
 }): Promise<ExportAgingReport> {
   const params = new URLSearchParams({
     company: filters.company,
     dateFrom: filters.dateFrom,
     asOf: filters.asOf,
     groupName: filters.groupName,
+    applyJv: String(filters.applyJv !== false),
   });
   if (filters.refresh) params.set("refresh", "true");
   const response = await fetch(getExportApiUrl(`/api/ExportBillOverdue/aging?${params}`));
@@ -309,6 +313,7 @@ export async function getExportBillAging(filters: {
     dateFrom: str(payload.dateFrom ?? payload.DateFrom) || filters.dateFrom,
     asOf: str(payload.asOf ?? payload.AsOf) || filters.asOf,
     groupName: str(payload.groupName ?? payload.GroupName) || filters.groupName,
+    applyJv: payload.applyJv !== false && payload.ApplyJv !== false,
     totalPending: num(payload.totalPending ?? payload.TotalPending),
     totalBills: num(payload.totalBills ?? payload.TotalBills),
     buckets,
@@ -445,12 +450,14 @@ export async function downloadExportBillAgingPdf(filters: {
   dateFrom: string;
   asOf: string;
   groupName: string;
+  applyJv?: boolean;
 }): Promise<string> {
   const params = new URLSearchParams({
     company: filters.company,
     dateFrom: filters.dateFrom,
     asOf: filters.asOf,
     groupName: filters.groupName,
+    applyJv: String(filters.applyJv !== false),
   });
   return downloadExportFile(
     `/api/ExportBillOverdue/aging/pdf?${params}`,

@@ -4,11 +4,12 @@ export type SalesTrendPeriod = "Last 6 Months" | "Last 12 Months";
 /** Top-level section within Sales Dashboard (not a separate route). */
 export type SalesDashboardSection = "Sales" | "FIBC Production";
 
-/** In-page tab within the Sales section (Dashboard / Export analysis / Month on Month). */
+/** In-page tab within the Sales section (Dashboard / Export analysis / Month on Month / Top suppliers). */
 export type SalesDashboardSalesPage =
   | "overview"
   | "export-analysis"
-  | "month-on-month";
+  | "month-on-month"
+  | "top-suppliers";
 
 export interface SalesDashboardFilters {
   company: string;
@@ -36,6 +37,10 @@ export interface RankedPartyItem {
   companyName?: string | null;
   name: string;
   country?: string | null;
+  /** Ledger contact person or phone (suppliers). */
+  contact?: string | null;
+  /** Ledger email (suppliers). */
+  email?: string | null;
   amount: number;
 }
 

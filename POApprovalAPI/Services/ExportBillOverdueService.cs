@@ -294,7 +294,8 @@ public class ExportBillOverdueService
         DateTime asOf,
         string? groupName,
         bool refresh = false,
-        DateTime? dateFrom = null)
+        DateTime? dateFrom = null,
+        bool applyJv = true)
     {
         var selectedGroups = ParseSelectedGroups(groupName);
         var groupLabel = FormatGroupLabel(selectedGroups);
@@ -302,8 +303,8 @@ public class ExportBillOverdueService
         var companyLabel = string.IsNullOrWhiteSpace(company) ? "All Companies" : company.Trim();
         var asOfDate = asOf.Date;
         var fromDate = ResolveDateFrom(dateFrom, asOfDate);
-        var mergeKey = MergedUniverseCacheKey(asOfDate, selectedGroups);
-        var agingKey = AgingReportCacheKey(mergeKey, companyLabel, fromDate);
+        var mergeKey = MergedUniverseCacheKey(asOfDate, selectedGroups, applyJv);
+        var agingKey = AgingReportCacheKey(mergeKey, companyLabel, fromDate, applyJv);
 
         if (refresh)
         {
@@ -322,15 +323,16 @@ public class ExportBillOverdueService
         if (creditorAging || selectedGroups.Count > 1)
         {
             report = await BuildMultiGroupAgingReportAsync(
-                selectedGroups, companyLabel, groupLabel, fromDate, asOfDate, ic, creditorAging);
+                selectedGroups, companyLabel, groupLabel, fromDate, asOfDate, ic, creditorAging, applyJv);
         }
         else
         {
-            var universe = await GetOrLoadMergedRowsAsync(asOfDate, selectedGroups, companyLabel);
+            var universe = await GetOrLoadMergedRowsAsync(asOfDate, selectedGroups, companyLabel, applyJv);
             var rows = ExcludeFactoryLedgersOnly(universe, ic);
             report = BuildAgingReport(
                 rows, companyLabel, groupLabel, fromDate, asOfDate, selectedGroups, creditorAging: false);
         }
+        report.ApplyJv = applyJv;
         _cache.Set(agingKey, report, CacheTtl);
         return report;
     }
@@ -342,7 +344,8 @@ public class ExportBillOverdueService
         DateTime fromDate,
         DateTime asOfDate,
         IcExclusion ic,
-        bool creditorAging)
+        bool creditorAging,
+        bool applyJv = true)
     {
         var bucketLabels = ResolveAgingBucketLabels(creditorAging);
         var sectionMap = new Dictionary<string, List<ExportBillOverdueItemDto>>(StringComparer.OrdinalIgnoreCase);
@@ -357,7 +360,7 @@ public class ExportBillOverdueService
             sectionMap[name] = new List<ExportBillOverdueItemDto>();
 
         // One SQL for all selected groups (was N sequential loads — main cold-cache slowdown).
-        var universe = await GetOrLoadMergedRowsAsync(asOfDate, selectedGroups, companyLabel);
+        var universe = await GetOrLoadMergedRowsAsync(asOfDate, selectedGroups, companyLabel, applyJv);
         var filteredRows = ExcludeFactoryLedgersOnly(universe, ic);
         var fallbackGroup = selectedGroups[0];
         foreach (var row in filteredRows)
@@ -442,6 +445,7 @@ public class ExportBillOverdueService
             PivotCompanies = pivotCompanies,
             ShowCompanyColumn = showCompanyRow,
             Sections = sections,
+            ApplyJv = applyJv,
         };
     }
 
@@ -781,14 +785,21 @@ public class ExportBillOverdueService
         }));
     }
 
-    private static string UniverseCacheKey(DateTime asOfDate, string selectedGroup) =>
-        $"export-bill-overdue-v30|{asOfDate:yyyy-MM-dd}|{selectedGroup}";
+    private static string UniverseCacheKey(DateTime asOfDate, string selectedGroup, bool applyJv = true) =>
+        $"export-bill-overdue-v31|jv{(applyJv ? 1 : 0)}|{asOfDate:yyyy-MM-dd}|{selectedGroup}";
 
-    private static string MergedUniverseCacheKey(DateTime asOfDate, IReadOnlyList<string> groups) =>
-        $"export-bill-overdue-v30-merge|{asOfDate:yyyy-MM-dd}|{string.Join("|", groups)}";
+    private static string MergedUniverseCacheKey(
+        DateTime asOfDate,
+        IReadOnlyList<string> groups,
+        bool applyJv = true) =>
+        $"export-bill-overdue-v31-merge|jv{(applyJv ? 1 : 0)}|{asOfDate:yyyy-MM-dd}|{string.Join("|", groups)}";
 
-    private static string AgingReportCacheKey(string universeKey, string companyLabel, DateTime fromDate) =>
-        $"{universeKey}|aging-erp-signed-v15|{companyLabel}|{fromDate:yyyy-MM-dd}";
+    private static string AgingReportCacheKey(
+        string universeKey,
+        string companyLabel,
+        DateTime fromDate,
+        bool applyJv = true) =>
+        $"{universeKey}|aging-erp-signed-v16|jv{(applyJv ? 1 : 0)}|{companyLabel}|{fromDate:yyyy-MM-dd}";
 
     /// <summary>
     /// One or more ledger groups (Debtors-Domestic|Debtors-Overseas). Separators: | or ; .
@@ -818,21 +829,24 @@ public class ExportBillOverdueService
         string companyLabel,
         DateTime fromDate)
     {
-        foreach (var g in groups)
+        foreach (var applyJv in new[] { true, false })
         {
-            var key = UniverseCacheKey(asOfDate, g);
-            _cache.Remove(key);
-            _cache.Remove(AgingReportCacheKey(key, companyLabel, fromDate));
-            _cache.Remove(AgingReportCacheKey(key, "All Companies", fromDate));
-            _cache.Remove($"{key}|{companyLabel}|xlsx-v27|{fromDate:yyyy-MM-dd}");
-            _cache.Remove($"{key}|All Companies|xlsx-v27|{fromDate:yyyy-MM-dd}");
-            _cache.Remove($"{key}|co|{companyLabel}");
-        }
+            foreach (var g in groups)
+            {
+                var key = UniverseCacheKey(asOfDate, g, applyJv);
+                _cache.Remove(key);
+                _cache.Remove(AgingReportCacheKey(key, companyLabel, fromDate, applyJv));
+                _cache.Remove(AgingReportCacheKey(key, "All Companies", fromDate, applyJv));
+                _cache.Remove($"{key}|{companyLabel}|xlsx-v28|{fromDate:yyyy-MM-dd}");
+                _cache.Remove($"{key}|All Companies|xlsx-v28|{fromDate:yyyy-MM-dd}");
+                _cache.Remove($"{key}|co|{companyLabel}");
+            }
 
-        var mergeKey = MergedUniverseCacheKey(asOfDate, groups);
-        _cache.Remove(mergeKey);
-        _cache.Remove(AgingReportCacheKey(mergeKey, companyLabel, fromDate));
-        _cache.Remove($"{mergeKey}|{companyLabel}|xlsx-v27|{fromDate:yyyy-MM-dd}");
+            var mergeKey = MergedUniverseCacheKey(asOfDate, groups, applyJv);
+            _cache.Remove(mergeKey);
+            _cache.Remove(AgingReportCacheKey(mergeKey, companyLabel, fromDate, applyJv));
+            _cache.Remove($"{mergeKey}|{companyLabel}|xlsx-v28|{fromDate:yyyy-MM-dd}");
+        }
     }
 
     public async Task<byte[]> BuildExportAsync(
@@ -848,7 +862,7 @@ public class ExportBillOverdueService
         var asOfDate = asOf.Date;
         var fromDate = ResolveDateFrom(dateFrom, asOfDate);
         var mergeKey = MergedUniverseCacheKey(asOfDate, selectedGroups);
-        var excelKey = $"{mergeKey}|{companyLabel}|xlsx-v27|{fromDate:yyyy-MM-dd}";
+        var excelKey = $"{mergeKey}|{companyLabel}|xlsx-v28|{fromDate:yyyy-MM-dd}";
         if (_cache.TryGetValue(excelKey, out byte[]? cachedExcel) && cachedExcel is { Length: > 0 })
             return cachedExcel;
 
@@ -894,9 +908,14 @@ public class ExportBillOverdueService
             .GeneratePdf();
     }
 
-    public async Task<byte[]> BuildAgingPdfAsync(string company, DateTime asOf, string? groupName, DateTime? dateFrom = null)
+    public async Task<byte[]> BuildAgingPdfAsync(
+        string company,
+        DateTime asOf,
+        string? groupName,
+        DateTime? dateFrom = null,
+        bool applyJv = true)
     {
-        var report = await GetAgingReportAsync(company, asOf, groupName, refresh: false, dateFrom);
+        var report = await GetAgingReportAsync(company, asOf, groupName, refresh: false, dateFrom, applyJv);
         return new ExportBillAgingPdfDocument(report, DisplayCompanyLabel(report.Company), ShowCompanyColumn(report.Company))
             .GeneratePdf();
     }
@@ -917,13 +936,14 @@ public class ExportBillOverdueService
     private async Task<List<ExportBillOverdueItemDto>> GetOrLoadMergedRowsAsync(
         DateTime asOfDate,
         IReadOnlyList<string> groups,
-        string companyLabel)
+        string companyLabel,
+        bool applyJv = true)
     {
         // One SQL for one or many ledger groups (Domestic+Overseas together = one round-trip).
         var scopeKey = groups.Count == 1
-            ? UniverseCacheKey(asOfDate, groups[0])
-            : MergedUniverseCacheKey(asOfDate, groups);
-        return await GetOrLoadRowsAsync(scopeKey, asOfDate, groups, companyLabel);
+            ? UniverseCacheKey(asOfDate, groups[0], applyJv)
+            : MergedUniverseCacheKey(asOfDate, groups, applyJv);
+        return await GetOrLoadRowsAsync(scopeKey, asOfDate, groups, companyLabel, applyJv);
     }
 
     private static string DisplayCompanyLabel(string companyLabel) =>
@@ -1403,7 +1423,8 @@ public class ExportBillOverdueService
         string universeKey,
         DateTime asOfDate,
         IReadOnlyList<string> selectedGroups,
-        string companyLabel)
+        string companyLabel,
+        bool applyJv = true)
     {
         // Prefer filtering a warm all-companies universe (instant company switch).
         if (!IsAllCompaniesLabel(companyLabel) &&
@@ -1443,7 +1464,7 @@ public class ExportBillOverdueService
                 companyFilter = names;
             }
 
-            var loaded = await LoadAllRowsAsync(asOfDate, selectedGroups, companyFilter);
+            var loaded = await LoadAllRowsAsync(asOfDate, selectedGroups, companyFilter, applyJv);
             _cache.Set(scopedKey, loaded, new MemoryCacheEntryOptions
             {
                 AbsoluteExpirationRelativeToNow = CacheTtl,
@@ -1474,7 +1495,8 @@ public class ExportBillOverdueService
     private async Task<List<ExportBillOverdueItemDto>> LoadAllRowsAsync(
         DateTime asOfDate,
         IReadOnlyList<string> selectedGroups,
-        IReadOnlyList<string>? companyFilter)
+        IReadOnlyList<string>? companyFilter,
+        bool applyJv = true)
     {
         var factories = await GetFactoryRowsAsync();
         if (factories.Count == 0)
@@ -1482,7 +1504,7 @@ public class ExportBillOverdueService
 
         // Keep the ERP outstanding universe (incl. IC). Overdue/aging strip IC at read time.
         var fxTask = GetFxRatesAsync(asOfDate);
-        var rowsTask = QueryAllSelectedAsync(asOfDate, selectedGroups, companyFilter);
+        var rowsTask = QueryAllSelectedAsync(asOfDate, selectedGroups, companyFilter, applyJv);
         var mapTask = LoadLedgerGroupLookupAsync(selectedGroups);
         await Task.WhenAll(fxTask, rowsTask, mapTask);
         var fx = await fxTask;
@@ -1660,10 +1682,11 @@ WHERE expensehead IN @Groups
     private async Task<List<ExportBillOverdueItemDto>> QueryAllSelectedAsync(
         DateTime asOf,
         IReadOnlyList<string> groupNames,
-        IReadOnlyList<string>? companyFilter)
+        IReadOnlyList<string>? companyFilter,
+        bool applyJv = true)
     {
         using var connection = _database.CreateConnection();
-        return await QueryCompaniesFastAsync(connection, asOf, groupNames, companyFilter);
+        return await QueryCompaniesFastAsync(connection, asOf, groupNames, companyFilter, applyJv);
     }
 
     /// <summary>
@@ -1671,12 +1694,14 @@ WHERE expensehead IN @Groups
     /// pending = SUM(amount) per bill (Opening + Debit − Credit).
     /// One round-trip for one or many ledger groups (Domestic|Overseas together).
     /// Optional companyFilter scopes SQL to selected companies for faster cold loads.
+    /// When <paramref name="applyJv"/> is false, Journal / JV lines are excluded (ERP Apply JV off).
     /// </summary>
     private static async Task<List<ExportBillOverdueItemDto>> QueryCompaniesFastAsync(
         SqlConnection connection,
         DateTime asOf,
         IReadOnlyList<string> groupNames,
-        IReadOnlyList<string>? companyFilter)
+        IReadOnlyList<string>? companyFilter,
+        bool applyJv = true)
     {
         var groups = groupNames
             .Where(g => !string.IsNullOrWhiteSpace(g))
@@ -1709,6 +1734,13 @@ WHERE expensehead IN @Groups
         var companyRestrict = filterByCompany
             ? " AND LTRIM(RTRIM(v1.CompanyName)) IN @Companies "
             : "";
+
+        // Apply JV off → drop Journal / Debit Note JV / Credit Note JV (same as-of cutoff still applies).
+        var jvRestrict = applyJv
+            ? ""
+            : @"
+          AND LTRIM(RTRIM(ISNULL(v1.vouchertype, N''))) NOT LIKE N'Journal%'
+          AND LTRIM(RTRIM(ISNULL(v1.vouchertype, N''))) NOT IN (N'Debit Note JV', N'Credit Note JV') ";
 
         var sql = $@"
 SELECT
@@ -1773,6 +1805,7 @@ FROM (
         WHERE v1.isbillwise = 'yes'
           AND v1.voucherdate <= @AsOf
           {companyRestrict}
+          {jvRestrict}
     ) AS t1
     GROUP BY CompanyName, LedgerName, billno
     HAVING ROUND(ABS(SUM(amount)), 0) <> 0
@@ -2077,4 +2110,6 @@ public class ExportAgingReportDto
     public bool PivotCompanies { get; set; }
     public bool ShowCompanyColumn { get; set; }
     public List<ExportAgingSectionDto> Sections { get; set; } = new();
+    /// <summary>When true, Journal / JV lines dated on or before To date are included.</summary>
+    public bool ApplyJv { get; set; } = true;
 }

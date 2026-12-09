@@ -1623,7 +1623,84 @@ GROUP BY LTRIM(RTRIM(ISNULL(v.CompanyName, N''))), LTRIM(RTRIM(v.{partySql}))";
         top = ClampTop(top);
         var leaves = await GetOrLoadSupplierUniverseAsync(dateFrom, dateTo, refresh, includeIntercompany);
         var slice = await ResolveSliceCompaniesAsync(company);
-        return ToRankedResult(AggregateParties(leaves, slice, top), "PurchaseVoucher", "", null);
+        var result = ToRankedResult(AggregateParties(leaves, slice, top), "PurchaseVoucher", "", null);
+        await EnrichSupplierContactsAsync(result.Items, slice);
+        return result;
+    }
+
+    /// <summary>
+    /// Fill Contact / Email from CommonLedgerMaster for ranked supplier names.
+    /// Prefer rows for the selected company slice when available.
+    /// </summary>
+    private async Task EnrichSupplierContactsAsync(
+        List<RankedPartyDto> items,
+        HashSet<string>? companies)
+    {
+        if (items.Count == 0) return;
+
+        var names = items
+            .Select(i => (i.Name ?? "").Trim())
+            .Where(n => n.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        if (names.Length == 0) return;
+
+        using var connection = _database.CreateConnection();
+        if (connection.State != ConnectionState.Open)
+            connection.Open();
+
+        var rows = (await connection.QueryAsync<(string Name, string CompanyName, string Contact, string Email, string ContactNo)>(
+            @"
+SELECT
+    LTRIM(RTRIM(LedgerName)) AS Name,
+    LTRIM(RTRIM(ISNULL(CompanyName, N''))) AS CompanyName,
+    LTRIM(RTRIM(ISNULL(ContactName, N''))) AS Contact,
+    LTRIM(RTRIM(ISNULL(email, N''))) AS Email,
+    LTRIM(RTRIM(ISNULL(ContactNo, N''))) AS ContactNo
+FROM dbo.CommonLedgerMaster WITH (NOLOCK)
+WHERE LTRIM(RTRIM(LedgerName)) IN @Names",
+            new { Names = names },
+            commandTimeout: QueryTimeoutSeconds)).ToList();
+
+        if (rows.Count == 0) return;
+
+        static string PickContact(string contact, string contactNo)
+        {
+            if (!string.IsNullOrWhiteSpace(contact)) return contact.Trim();
+            if (!string.IsNullOrWhiteSpace(contactNo)) return contactNo.Trim();
+            return "";
+        }
+
+        var byName = new Dictionary<string, (string Contact, string Email)>(StringComparer.OrdinalIgnoreCase);
+        foreach (var group in rows.GroupBy(r => r.Name, StringComparer.OrdinalIgnoreCase))
+        {
+            var ordered = group
+                .OrderByDescending(r => CompanyBelongsToSlice(r.CompanyName, companies))
+                .ThenByDescending(r => !string.IsNullOrWhiteSpace(r.Contact) || !string.IsNullOrWhiteSpace(r.Email))
+                .ThenByDescending(r => !string.IsNullOrWhiteSpace(r.ContactNo));
+
+            string contact = "";
+            string email = "";
+            foreach (var row in ordered)
+            {
+                if (string.IsNullOrWhiteSpace(contact))
+                    contact = PickContact(row.Contact, row.ContactNo);
+                if (string.IsNullOrWhiteSpace(email) && !string.IsNullOrWhiteSpace(row.Email))
+                    email = row.Email.Trim();
+                if (contact.Length > 0 && email.Length > 0)
+                    break;
+            }
+
+            byName[group.Key] = (contact, email);
+        }
+
+        foreach (var item in items)
+        {
+            if (!byName.TryGetValue(item.Name ?? "", out var info))
+                continue;
+            item.Contact = string.IsNullOrWhiteSpace(info.Contact) ? null : info.Contact;
+            item.Email = string.IsNullOrWhiteSpace(info.Email) ? null : info.Email;
+        }
     }
 
     private Task<List<PartyLeaf>> GetOrLoadSupplierUniverseAsync(
@@ -3404,6 +3481,10 @@ public class RankedPartyDto
     public string? CompanyName { get; set; }
     public string Name { get; set; } = "";
     public string? Country { get; set; }
+    /// <summary>Ledger contact person (or phone) from CommonLedgerMaster.</summary>
+    public string? Contact { get; set; }
+    /// <summary>Ledger email from CommonLedgerMaster.</summary>
+    public string? Email { get; set; }
     public double Amount { get; set; }
 }
 

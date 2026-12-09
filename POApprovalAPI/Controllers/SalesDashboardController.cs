@@ -406,7 +406,7 @@ public class SalesDashboardController : ControllerBase
     }
 
     /// <summary>
-    /// Top 10 suppliers from vw_Purchase_EBIDTA, excl. InterGroup='Intergroup'.
+    /// Top suppliers (default 10; use top=50 for contact list) with Contact/Email from ledger master.
     /// </summary>
     [HttpGet("top-suppliers")]
     public async Task<IActionResult> GetTopSuppliers(
@@ -431,8 +431,8 @@ public class SalesDashboardController : ControllerBase
                 top,
                 source = result.Source,
                 note = includeIntercompany
-                    ? "Top suppliers including InterGroup='Intergroup'."
-                    : "Top suppliers excl. InterGroup='Intergroup'.",
+                    ? "Top suppliers including InterGroup='Intergroup' · contact/email from ledger master."
+                    : "Top suppliers excl. InterGroup='Intergroup' · contact/email from ledger master.",
             });
         }
         catch (Exception ex)

@@ -201,6 +201,8 @@ function ExportBillOverduePage() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<(typeof PAGE_SIZES)[number]>(DEFAULT_PAGE_SIZE);
   const [view, setView] = useState<ExportOverdueView>("overdue");
+  /** Aging only: include Journal / JV lines up to To date (ERP Apply JV). */
+  const [applyJv, setApplyJv] = useState(true);
   const [exporting, setExporting] = useState<"excel" | "pdf" | null>(null);
   const [refreshToken, setRefreshToken] = useState(0);
   const bypassCacheRef = useRef(false);
@@ -344,7 +346,16 @@ function ExportBillOverduePage() {
   });
 
   const agingQuery = useQuery({
-    queryKey: ["export-bill-aging", "erp-v11-fast-load", company, groupName, dateFrom, asOf, refreshToken],
+    queryKey: [
+      "export-bill-aging",
+      "erp-v12-apply-jv",
+      company,
+      groupName,
+      dateFrom,
+      asOf,
+      applyJv,
+      refreshToken,
+    ],
     queryFn: async () => {
       const refresh = bypassCacheRef.current;
       const data = await getExportBillAging({
@@ -352,6 +363,7 @@ function ExportBillOverduePage() {
         groupName,
         dateFrom,
         asOf,
+        applyJv,
         refresh,
       });
       bypassCacheRef.current = false;
@@ -373,9 +385,18 @@ function ExportBillOverduePage() {
     const idle = window.setTimeout(() => {
       if (view === "overdue") {
         void queryClient.prefetchQuery({
-          queryKey: ["export-bill-aging", "erp-v11-fast-load", company, groupName, dateFrom, asOf, refreshToken],
+          queryKey: [
+            "export-bill-aging",
+            "erp-v12-apply-jv",
+            company,
+            groupName,
+            dateFrom,
+            asOf,
+            applyJv,
+            refreshToken,
+          ],
           queryFn: () =>
-            getExportBillAging({ company, groupName, dateFrom, asOf }),
+            getExportBillAging({ company, groupName, dateFrom, asOf, applyJv }),
           staleTime: 60 * 60_000,
         });
       } else {
@@ -416,6 +437,7 @@ function ExportBillOverduePage() {
     groupName,
     dateFrom,
     asOf,
+    applyJv,
     search,
     page,
     pageSize,
@@ -500,7 +522,7 @@ function ExportBillOverduePage() {
     setExporting("pdf");
     try {
       if (view === "aging") {
-        await downloadExportBillAgingPdf({ company, dateFrom, asOf, groupName });
+        await downloadExportBillAgingPdf({ company, dateFrom, asOf, groupName, applyJv });
         toast.success("Aging PDF downloaded");
       } else {
         await downloadExportBillOverduePdf({ company, dateFrom, asOf, groupName });
@@ -683,6 +705,28 @@ function ExportBillOverduePage() {
               ))}
             </div>
           </fieldset>
+          {view === "aging" ? (
+            <div className="min-w-0 space-y-1">
+              <Label className="text-xs">Apply JV</Label>
+              <Button
+                type="button"
+                variant={applyJv ? "default" : "outline"}
+                className="h-9 w-full justify-center text-xs sm:text-sm"
+                aria-pressed={applyJv}
+                title={
+                  applyJv
+                    ? "Journal / JV lines up to To date are included"
+                    : "Journal / JV lines are excluded from aging"
+                }
+                onClick={() => setApplyJv((v) => !v)}
+              >
+                {applyJv ? "Apply JV · On" : "Apply JV · Off"}
+              </Button>
+              <p className="text-[10px] text-muted-foreground">
+                On = include Journal / JV as of To date (ERP-style).
+              </p>
+            </div>
+          ) : null}
         </section>
         <div className="relative">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />

@@ -632,6 +632,8 @@ function mapRankedParties(payload: {
     companyName: str(row.companyName ?? row.CompanyName) || null,
     name: str(row.name ?? row.Name ?? row.customerName ?? row.CustomerName) || "Unknown",
     country: str(row.country ?? row.Country) || null,
+    contact: str(row.contact ?? row.Contact) || null,
+    email: str(row.email ?? row.Email) || null,
     amount: num(row.amount ?? row.Amount ?? row.salesAmount ?? row.SalesAmount),
   }));
 }

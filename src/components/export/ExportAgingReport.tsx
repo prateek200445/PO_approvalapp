@@ -191,7 +191,7 @@ export function ExportAgingReportView({
           <p className="min-w-0 truncate text-[0.85em] text-muted-foreground">
             <span className="font-semibold text-foreground">Aging</span>
             {report
-              ? ` · ${companyLabel} · ${report.groupName} · ${formatPeriod(report.dateFrom, report.asOf)} · ${visibleCustomers.length} party(ies)${query ? ` of ${customersCount}` : ""} · IC excluded`
+              ? ` · ${companyLabel} · ${report.groupName} · ${formatPeriod(report.dateFrom, report.asOf)} · ${visibleCustomers.length} party(ies)${query ? ` of ${customersCount}` : ""} · IC excluded · Apply JV ${report.applyJv === false ? "Off" : "On"}`
               : ` · ${companyLabel}`}
           </p>
           <div className="hidden h-1.5 min-w-[8rem] max-w-xs flex-1 overflow-hidden rounded-full bg-muted @[40rem]:flex">

@@ -8,6 +8,7 @@ import { SalesCharts } from "@/components/sales/SalesCharts";
 import { SalesSummaryTables } from "@/components/sales/SalesSummaryTables";
 import { SalesExportAnalysis } from "@/components/sales/SalesExportAnalysis";
 import { SalesMonthOnMonth } from "@/components/sales/SalesMonthOnMonth";
+import { SalesTopSuppliers } from "@/components/sales/SalesTopSuppliers";
 import { FibcProductionMom } from "@/components/sales/FibcProductionMom";
 import {
   DEFAULT_SALES_FILTERS,
@@ -60,6 +61,7 @@ const SALES_PAGES: { id: SalesDashboardSalesPage; label: string }[] = [
   { id: "overview", label: "Dashboard" },
   { id: "export-analysis", label: "Export analysis" },
   { id: "month-on-month", label: "Month on Month" },
+  { id: "top-suppliers", label: "Top 50 suppliers" },
 ];
 
 function SalesDashboardPage() {
@@ -72,6 +74,7 @@ function SalesDashboardPage() {
   const isOverview = salesPage === "overview";
   const isExportAnalysis = salesPage === "export-analysis";
   const isMonthOnMonth = salesPage === "month-on-month";
+  const isTopSuppliers = salesPage === "top-suppliers";
   const companyFilter = filters.company?.trim() || "All Companies";
   const includeIntercompany = filters.includeIntercompany;
 
@@ -102,6 +105,7 @@ function SalesDashboardPage() {
   const showOverviewQueries = showSalesContent && isOverview;
   const showExportQueries = showSalesContent && isExportAnalysis && !isPurchase;
   const showMomQueries = showSalesContent && isMonthOnMonth;
+  const showTopSuppliersQueries = showSalesContent && isTopSuppliers;
 
   const kpisQuery = useQuery({
     queryKey: [
@@ -237,6 +241,28 @@ function SalesDashboardPage() {
     ...queryOptions,
   });
 
+  const top50SuppliersQuery = useQuery({
+    queryKey: [
+      "sales-suppliers-top50",
+      companyFilter,
+      filters.dateFrom,
+      filters.dateTo,
+      includeIntercompany,
+      refreshToken,
+    ],
+    queryFn: () =>
+      getTopSuppliers({
+        company: companyFilter,
+        dateFrom: filters.dateFrom,
+        dateTo: filters.dateTo,
+        top: 50,
+        includeIntercompany,
+        refresh: bypassCacheRef.current,
+      }),
+    enabled: showTopSuppliersQueries,
+    ...queryOptions,
+  });
+
   /** No keepPreviousData — otherwise new From/To labels sit on the previous period's totals. */
   const exportAnalysisQueryOptions = {
     staleTime: queryOptions.staleTime,
@@ -343,18 +369,21 @@ function SalesDashboardPage() {
         ? exportCustomersQuery.isFetching || domesticCustomersQuery.isFetching
         : isMonthOnMonth
           ? momQuery.isFetching
-          : kpisQuery.isFetching ||
-            trendQuery.isFetching ||
-            tablesQuery.isFetching ||
-            overviewExportQuery.isFetching ||
-            overviewDomesticQuery.isFetching ||
-            suppliersQuery.isFetching;
+          : isTopSuppliers
+            ? top50SuppliersQuery.isFetching
+            : kpisQuery.isFetching ||
+              trendQuery.isFetching ||
+              tablesQuery.isFetching ||
+              overviewExportQuery.isFetching ||
+              overviewDomesticQuery.isFetching ||
+              suppliersQuery.isFetching;
     if (busy) return;
     bypassCacheRef.current = false;
   }, [
     isFibcSection,
     isExportAnalysis,
     isMonthOnMonth,
+    isTopSuppliers,
     kpisQuery.isFetching,
     trendQuery.isFetching,
     tablesQuery.isFetching,
@@ -363,6 +392,7 @@ function SalesDashboardPage() {
     exportCustomersQuery.isFetching,
     domesticCustomersQuery.isFetching,
     suppliersQuery.isFetching,
+    top50SuppliersQuery.isFetching,
     fibcProdQuery.isFetching,
     momQuery.isFetching,
   ]);
@@ -398,12 +428,14 @@ function SalesDashboardPage() {
       ? exportCustomersQuery.isFetching || domesticCustomersQuery.isFetching
       : isMonthOnMonth
         ? momQuery.isFetching
-        : kpisQuery.isFetching ||
-          trendQuery.isFetching ||
-          tablesQuery.isFetching ||
-          overviewExportQuery.isFetching ||
-          overviewDomesticQuery.isFetching ||
-          suppliersQuery.isFetching;
+        : isTopSuppliers
+          ? top50SuppliersQuery.isFetching
+          : kpisQuery.isFetching ||
+            trendQuery.isFetching ||
+            tablesQuery.isFetching ||
+            overviewExportQuery.isFetching ||
+            overviewDomesticQuery.isFetching ||
+            suppliersQuery.isFetching;
 
   const overviewTablesLoading =
     (overviewExportQuery.isFetching && !overviewExportQuery.data) ||
@@ -427,7 +459,9 @@ function SalesDashboardPage() {
               ? "Full-period export and domestic customer lists, PDF/Excel packs, and group company pivot."
               : isMonthOnMonth
                 ? "Month-by-month sales (or purchase) with MoM change. Same EBIDTA Amount basis as KPI totals; Excel download available."
-                : "Live ERP figures. Switch to Incl. intercompany for the same KPIs with IC, and tick companies to combine units."}
+                : isTopSuppliers
+                  ? "Top 50 suppliers by purchase with name, contact and email. Use company filter (including All Companies) above."
+                  : "Live ERP figures. Switch to Incl. intercompany for the same KPIs with IC, and tick companies to combine units."}
         </p>
       </div>
 
@@ -587,6 +621,41 @@ function SalesDashboardPage() {
                     ? momQuery.error instanceof Error
                       ? momQuery.error.message
                       : "Failed to load month-on-month"
+                    : null
+                }
+              />
+            </>
+          ) : isTopSuppliers ? (
+            <>
+              {top50SuppliersQuery.isFetching && !top50SuppliersQuery.data && (
+                <div
+                  className="flex items-center gap-2 text-xs text-muted-foreground"
+                  aria-live="polite"
+                >
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+                  Loading top suppliers…
+                </div>
+              )}
+              {isRefreshing && top50SuppliersQuery.data && (
+                <div
+                  className="flex items-center gap-2 text-xs text-muted-foreground"
+                  aria-live="polite"
+                >
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+                  Updating top suppliers…
+                </div>
+              )}
+              <SalesTopSuppliers
+                items={top50SuppliersQuery.data ?? []}
+                companyLabel={companyFilter}
+                dateFrom={filters.dateFrom}
+                dateTo={filters.dateTo}
+                loading={top50SuppliersQuery.isFetching && !top50SuppliersQuery.data}
+                error={
+                  top50SuppliersQuery.isError
+                    ? top50SuppliersQuery.error instanceof Error
+                      ? top50SuppliersQuery.error.message
+                      : "Failed to load top suppliers"
                     : null
                 }
               />
