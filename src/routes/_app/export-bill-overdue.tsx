@@ -344,7 +344,7 @@ function ExportBillOverduePage() {
   });
 
   const agingQuery = useQuery({
-    queryKey: ["export-bill-aging", "erp-v9-debit-debtors", company, groupName, dateFrom, asOf, refreshToken],
+    queryKey: ["export-bill-aging", "erp-v11-fast-load", company, groupName, dateFrom, asOf, refreshToken],
     queryFn: async () => {
       const refresh = bypassCacheRef.current;
       const data = await getExportBillAging({
@@ -373,7 +373,7 @@ function ExportBillOverduePage() {
     const idle = window.setTimeout(() => {
       if (view === "overdue") {
         void queryClient.prefetchQuery({
-          queryKey: ["export-bill-aging", "erp-v9-debit-debtors", company, groupName, dateFrom, asOf, refreshToken],
+          queryKey: ["export-bill-aging", "erp-v11-fast-load", company, groupName, dateFrom, asOf, refreshToken],
           queryFn: () =>
             getExportBillAging({ company, groupName, dateFrom, asOf }),
           staleTime: 60 * 60_000,
@@ -405,7 +405,7 @@ function ExportBillOverduePage() {
           staleTime: 60 * 60_000,
         });
       }
-    }, 250);
+    }, 50);
     return () => window.clearTimeout(idle);
   }, [
     filtersReady,

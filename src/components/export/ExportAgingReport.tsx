@@ -164,7 +164,7 @@ export function ExportAgingReportView({
     return (
       <div className="@container flex min-h-0 flex-1 flex-col gap-2">
         <div className="grid shrink-0 grid-cols-2 gap-2 @[32rem]:grid-cols-3 @[56rem]:grid-cols-5">
-          {Array.from({ length: 5 }).map((_, i) => (
+          {Array.from({ length: 3 }).map((_, i) => (
             <div
               key={`sk-kpi-${i}`}
               className="h-[4.5rem] animate-pulse rounded-xl border border-border bg-muted/60"
@@ -209,7 +209,14 @@ export function ExportAgingReportView({
             })}
           </div>
         </div>
-        <div className="grid grid-cols-2 gap-px bg-border @[32rem]:grid-cols-3 @[56rem]:grid-cols-5">
+        <div
+          className={cn(
+            "grid gap-px bg-border grid-cols-2",
+            visibleBuckets.length <= 3
+              ? "@[32rem]:grid-cols-3"
+              : "@[32rem]:grid-cols-3 @[56rem]:grid-cols-5",
+          )}
+        >
           {visibleBuckets.map((bucket, i) => {
             const tone = BUCKET_TONES[i] ?? BUCKET_TONES[0];
             const share = totalPending > 0 ? (bucket.pendingAmount / totalPending) * 100 : 0;
@@ -234,7 +241,11 @@ export function ExportAgingReportView({
           <h2 className="text-sm font-semibold">
             Aging by customer
             {pivotCompanies ? " · company columns pivoted" : ""}
-            {multiGroup ? " · group bifurcation" : ""}
+            {multiGroup
+              ? buckets.length === 3
+                ? " · Domestic / Overseas"
+                : " · group bifurcation"
+              : ""}
           </h2>
           <p className="text-[11px] text-muted-foreground">
             Amounts in INR

@@ -247,7 +247,10 @@ public sealed class ExportBillAgingPdfDocument : IDocument
     {
         container.Row(row =>
         {
-            row.RelativeItem().Text("Confidential · Bill-date aging · On Account subtracts · slabs 1–30…91–120, 121+").FontSize(7).FontColor("#5B6B7C");
+            var slabNote = _report.Buckets.Count == 3
+                ? "slabs 0–90 / 90–180 / >180 · Domestic / Overseas"
+                : "slabs 1–30…91–120, 121+";
+            row.RelativeItem().Text($"Confidential · Bill-date aging · On Account subtracts · {slabNote}").FontSize(7).FontColor("#5B6B7C");
             row.RelativeItem().AlignRight().Text(text =>
             {
                 text.Span("Page ").FontSize(7).FontColor("#5B6B7C");

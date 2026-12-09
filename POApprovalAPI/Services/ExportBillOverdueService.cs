@@ -233,15 +233,61 @@ public class ExportBillOverdueService
     }
 
     /// <summary>
-    /// Overdue-style day slabs: 1–30, 31–60, 61–90, 91–120, 121+.
-    /// On Account is a separate column (not a slab). Signed bill lines stay in slabs.
+    /// Debtor overdue-style day slabs. On Account is a separate column (not a slab).
     /// </summary>
     public static readonly string[] AgingBucketLabels =
     {
         "1–30", "31–60", "61–90", "91–120", "121+",
     };
 
-    public static string AgingBucketHeading(string label) => $"{label} days";
+    /// <summary>
+    /// Creditor aging day slabs: 0–90 / 90–180 / &gt;180.
+    /// </summary>
+    public static readonly string[] CreditorAgingBucketLabels =
+    {
+        "0–90", "90–180", ">180",
+    };
+
+    public static string AgingBucketHeading(string label)
+    {
+        var t = (label ?? "").Trim();
+        if (t.Length == 0) return t;
+        if (t.EndsWith("days", StringComparison.OrdinalIgnoreCase)) return t;
+        return $"{t} days";
+    }
+
+    private static bool IsCreditorGroup(string? group) =>
+        !string.IsNullOrWhiteSpace(group) &&
+        group.Contains("creditor", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsCreditorOverseasGroup(string? group) =>
+        IsCreditorGroup(group) &&
+        group!.Contains("overseas", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsCreditorOnlySelection(IReadOnlyList<string> groups) =>
+        groups.Count > 0 && groups.All(IsCreditorGroup);
+
+    private static string[] ResolveAgingBucketLabels(bool creditorAging) =>
+        creditorAging ? CreditorAgingBucketLabels : AgingBucketLabels;
+
+    private static int AgingBucketIndex(int days, bool creditorAging)
+    {
+        if (creditorAging)
+        {
+            if (days <= 90) return 0;
+            if (days <= 180) return 1;
+            return 2;
+        }
+
+        if (days <= 30) return 0;
+        if (days <= 60) return 1;
+        if (days <= 90) return 2;
+        if (days <= 120) return 3;
+        return 4;
+    }
+
+    private static string CreditorBifurcationSection(string group) =>
+        IsCreditorOverseasGroup(group) ? "Overseas" : "Domestic";
 
     public async Task<ExportAgingReportDto> GetAgingReportAsync(
         string company,
@@ -270,19 +316,20 @@ public class ExportBillOverdueService
         }
 
         var ic = await GetIntercompanyExclusionAsync();
-        // Multi-group: load each ledger group separately so Domestic / Overseas stay bifurcated.
+        var creditorAging = IsCreditorOnlySelection(selectedGroups);
+        // Multi-group (or creditor Domestic/Overseas bifurcation): load groups separately.
         ExportAgingReportDto report;
-        if (selectedGroups.Count > 1)
+        if (creditorAging || selectedGroups.Count > 1)
         {
             report = await BuildMultiGroupAgingReportAsync(
-                selectedGroups, companyLabel, groupLabel, fromDate, asOfDate, ic);
+                selectedGroups, companyLabel, groupLabel, fromDate, asOfDate, ic, creditorAging);
         }
         else
         {
             var universe = await GetOrLoadMergedRowsAsync(asOfDate, selectedGroups, companyLabel);
-            // Aging: drop factory/sister ledgers only; keep ERD + Sheet1 IC customers (e.g. OSWAL KASEZ).
             var rows = ExcludeFactoryLedgersOnly(universe, ic);
-            report = BuildAgingReport(rows, companyLabel, groupLabel, fromDate, asOfDate, selectedGroups);
+            report = BuildAgingReport(
+                rows, companyLabel, groupLabel, fromDate, asOfDate, selectedGroups, creditorAging: false);
         }
         _cache.Set(agingKey, report, CacheTtl);
         return report;
@@ -294,17 +341,41 @@ public class ExportBillOverdueService
         string groupLabel,
         DateTime fromDate,
         DateTime asOfDate,
-        IcExclusion ic)
+        IcExclusion ic,
+        bool creditorAging)
     {
-        var sectionRows = new List<(string Group, List<ExportBillOverdueItemDto> Rows)>();
-        foreach (var group in selectedGroups)
+        var bucketLabels = ResolveAgingBucketLabels(creditorAging);
+        var sectionMap = new Dictionary<string, List<ExportBillOverdueItemDto>>(StringComparer.OrdinalIgnoreCase);
+
+        // Creditors: always bifurcate into Domestic vs Overseas (merge RM/Services/etc. under Domestic).
+        // Debtors: one section per selected ledger group.
+        IEnumerable<string> sectionOrder = creditorAging
+            ? new[] { "Domestic", "Overseas" }
+            : selectedGroups;
+
+        foreach (var name in sectionOrder)
+            sectionMap[name] = new List<ExportBillOverdueItemDto>();
+
+        // One SQL for all selected groups (was N sequential loads — main cold-cache slowdown).
+        var universe = await GetOrLoadMergedRowsAsync(asOfDate, selectedGroups, companyLabel);
+        var filteredRows = ExcludeFactoryLedgersOnly(universe, ic);
+        var fallbackGroup = selectedGroups[0];
+        foreach (var row in filteredRows)
         {
-            var universe = await GetOrLoadMergedRowsAsync(asOfDate, new[] { group }, companyLabel);
-            var rows = ExcludeFactoryLedgersOnly(universe, ic);
-            foreach (var row in rows)
-                row.LedgerGroup = group;
-            sectionRows.Add((group, rows));
+            var erpGroup = string.IsNullOrWhiteSpace(row.LedgerGroup) ? fallbackGroup : row.LedgerGroup;
+            var sectionName = creditorAging ? CreditorBifurcationSection(erpGroup) : erpGroup;
+            if (!sectionMap.TryGetValue(sectionName, out var list))
+            {
+                list = new List<ExportBillOverdueItemDto>();
+                sectionMap[sectionName] = list;
+            }
+
+            list.Add(row);
         }
+
+        var sectionRows = sectionOrder
+            .Select(name => (Group: name, Rows: sectionMap.TryGetValue(name, out var r) ? r : new List<ExportBillOverdueItemDto>()))
+            .ToList();
 
         var allRows = sectionRows.SelectMany(s => s.Rows).ToList();
         var distinctCompanies = allRows
@@ -326,7 +397,7 @@ public class ExportBillOverdueService
             companyLabel.StartsWith("G-", StringComparison.OrdinalIgnoreCase) ||
             companyLabel.Contains(','));
 
-        var overallBuckets = EmptyBuckets();
+        var overallBuckets = EmptyBuckets(bucketLabels);
         var sections = new List<ExportAgingSectionDto>();
         var flatCustomers = new List<ExportAgingCustomerDto>();
         var totalBills = 0;
@@ -340,8 +411,10 @@ public class ExportBillOverdueService
                 pivotCompanies,
                 showCompanyRow,
                 companyColumns,
-                companyIndex);
-            // Always keep the section so bifurcation is visible even if one group is empty.
+                companyIndex,
+                bucketLabels,
+                creditorAging);
+            // Keep empty Domestic/Overseas (or debtor group) sections visible for bifurcation.
             sections.Add(built);
             flatCustomers.AddRange(built.Customers);
             totalBills += built.TotalBills;
@@ -361,7 +434,6 @@ public class ExportBillOverdueService
             DateFrom = fromDate.ToString("yyyy-MM-dd"),
             AsOf = asOfDate.ToString("yyyy-MM-dd"),
             GroupName = groupLabel,
-            // Include On Account (credits subtract) — not only day-slab KPI sum.
             TotalPending = Math.Round(flatCustomers.Sum(c => c.Total), 2, MidpointRounding.AwayFromZero),
             TotalBills = totalBills,
             Buckets = overallBuckets,
@@ -371,18 +443,6 @@ public class ExportBillOverdueService
             ShowCompanyColumn = showCompanyRow,
             Sections = sections,
         };
-    }
-
-    /// <summary>
-    /// 1–30 (includes day 0 / not-yet-overdue bills), 31–60, 61–90, 91–120, then 121+.
-    /// </summary>
-    private static int AgingBucketIndex(int days)
-    {
-        if (days <= 30) return 0;
-        if (days <= 60) return 1;
-        if (days <= 90) return 2;
-        if (days <= 120) return 3;
-        return 4;
     }
 
     /// <summary>
@@ -443,9 +503,8 @@ public class ExportBillOverdueService
     private const int MaxPivotCompanyColumns = 12;
 
     /// <summary>
-    /// Signed bill lines (CR negative), age by bill-date slabs 1–30…91–120 / 121+.
+    /// Signed bill lines (CR negative). Debtor slabs 1–30…121+; creditor slabs 0–90 / 90–180 / &gt;180.
     /// On Account is a separate subtracting column (not a day slab).
-    /// Multi-group → section bifurcation; 2–12 companies → company columns (already pivoted).
     /// </summary>
     private static ExportAgingReportDto BuildAgingReport(
         List<ExportBillOverdueItemDto> rows,
@@ -453,11 +512,13 @@ public class ExportBillOverdueService
         string selectedGroup,
         DateTime fromDate,
         DateTime asOfDate,
-        IReadOnlyList<string>? selectedGroups = null)
+        IReadOnlyList<string>? selectedGroups = null,
+        bool creditorAging = false)
     {
         var groups = selectedGroups is { Count: > 0 }
             ? selectedGroups.ToList()
             : ParseSelectedGroups(selectedGroup);
+        var bucketLabels = ResolveAgingBucketLabels(creditorAging);
 
         var distinctCompanies = rows
             .Select(r => (r.CompanyName ?? "").Trim())
@@ -482,7 +543,7 @@ public class ExportBillOverdueService
             ? groups.ToList()
             : new List<string> { groups.FirstOrDefault() ?? selectedGroup };
 
-        var overallBuckets = EmptyBuckets();
+        var overallBuckets = EmptyBuckets(bucketLabels);
         var sections = new List<ExportAgingSectionDto>();
         var flatCustomers = new List<ExportAgingCustomerDto>();
         var totalBills = 0;
@@ -504,7 +565,9 @@ public class ExportBillOverdueService
                 pivotCompanies,
                 showCompanyRow,
                 companyColumns,
-                companyIndex);
+                companyIndex,
+                bucketLabels,
+                creditorAging);
 
             if (groups.Count > 1 && built.Customers.Count == 0 && Math.Abs(built.TotalPending) < 0.005)
                 continue;
@@ -519,7 +582,6 @@ public class ExportBillOverdueService
             }
         }
 
-        // Multi-group with no section hits (e.g. missing LedgerGroup stamps): one combined section.
         if (sections.Count == 0 && rows.Count > 0)
         {
             var built = BuildAgingSection(
@@ -529,7 +591,9 @@ public class ExportBillOverdueService
                 pivotCompanies,
                 showCompanyRow,
                 companyColumns,
-                companyIndex);
+                companyIndex,
+                bucketLabels,
+                creditorAging);
             sections.Add(built);
             flatCustomers.AddRange(built.Customers);
             totalBills = built.TotalBills;
@@ -556,8 +620,8 @@ public class ExportBillOverdueService
         };
     }
 
-    private static List<ExportAgingBucketDto> EmptyBuckets() =>
-        AgingBucketLabels.Select((label, i) => new ExportAgingBucketDto
+    private static List<ExportAgingBucketDto> EmptyBuckets(IReadOnlyList<string> labels) =>
+        labels.Select((label, i) => new ExportAgingBucketDto
         {
             Key = $"b{i}",
             Label = label,
@@ -572,7 +636,9 @@ public class ExportBillOverdueService
         bool pivotCompanies,
         bool showCompanyRow,
         IReadOnlyList<string> companyColumns,
-        IReadOnlyDictionary<string, int> companyIndex)
+        IReadOnlyDictionary<string, int> companyIndex,
+        IReadOnlyList<string> bucketLabels,
+        bool creditorAging)
     {
         var map = new Dictionary<string, ExportAgingCustomerDto>(StringComparer.OrdinalIgnoreCase);
 
@@ -597,7 +663,7 @@ public class ExportBillOverdueService
                     GroupName = sectionGroup,
                     CompanyName = pivotCompanies ? "" : companyName,
                     CustomerName = customer,
-                    Amounts = new double[AgingBucketLabels.Length],
+                    Amounts = new double[bucketLabels.Count],
                     CompanyAmounts = pivotCompanies ? new double[companyColumns.Count] : Array.Empty<double>(),
                 };
                 map[key] = line;
@@ -607,7 +673,7 @@ public class ExportBillOverdueService
             if (IsOnAccountBill(row))
                 line.OnAccountAmount += pending;
             else
-                line.Amounts[AgingBucketIndex(AgingDays(row, asOfDate))] += pending;
+                line.Amounts[AgingBucketIndex(AgingDays(row, asOfDate), creditorAging)] += pending;
 
             if (pivotCompanies &&
                 companyName.Length > 0 &&
@@ -623,15 +689,13 @@ public class ExportBillOverdueService
 
         var customers = map.Values
             .Select(RoundAgingCustomerAmounts)
-            // ERP Sheet1 keeps credit-balance parties; only drop true zeros.
             .Where(c => Math.Round(Math.Abs(c.Total), 0) != 0)
             .OrderByDescending(c => c.Total)
             .ThenBy(c => c.CustomerName, StringComparer.OrdinalIgnoreCase)
             .ThenBy(c => c.CompanyName, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        // Day-slab KPIs exclude On Account; section total includes it (credits subtract).
-        var buckets = EmptyBuckets();
+        var buckets = EmptyBuckets(bucketLabels);
         var totalBills = 0;
         foreach (var c in customers)
         {
@@ -696,22 +760,25 @@ public class ExportBillOverdueService
         await Task.WhenAll(GetCompanyOptionsAsync(), GetGroupsAsync(), GetCompaniesAsync());
 
         var today = DateTime.Today;
-        // High-traffic groups first so Domestic / Services / Overseas hit cache on open.
+        // High-traffic groups so Aging / Overdue open on a cache hit (parallel warm).
         var warmGroups = new[]
         {
             DefaultGroupName,
             "Debtors-Domestic",
+            "Debtors-Overseas",
             "Creditors-Services",
             "Creditors-RM",
+            "Creditors-Overseas (Other Then RM)",
+            "Creditors-RM|Creditors-Overseas (Other Then RM)",
         };
 
-        foreach (var group in warmGroups.Distinct(StringComparer.OrdinalIgnoreCase))
+        await Task.WhenAll(warmGroups.Distinct(StringComparer.OrdinalIgnoreCase).Select(async group =>
         {
             cancellationToken.ThrowIfCancellationRequested();
             await GetOverdueBillsAsync("All Companies", today, group, 1, DefaultPageSize);
             cancellationToken.ThrowIfCancellationRequested();
             await GetAgingReportAsync("All Companies", today, group);
-        }
+        }));
     }
 
     private static string UniverseCacheKey(DateTime asOfDate, string selectedGroup) =>
@@ -721,7 +788,7 @@ public class ExportBillOverdueService
         $"export-bill-overdue-v30-merge|{asOfDate:yyyy-MM-dd}|{string.Join("|", groups)}";
 
     private static string AgingReportCacheKey(string universeKey, string companyLabel, DateTime fromDate) =>
-        $"{universeKey}|aging-erp-signed-v13|{companyLabel}|{fromDate:yyyy-MM-dd}";
+        $"{universeKey}|aging-erp-signed-v15|{companyLabel}|{fromDate:yyyy-MM-dd}";
 
     /// <summary>
     /// One or more ledger groups (Debtors-Domestic|Debtors-Overseas). Separators: | or ; .
@@ -741,7 +808,9 @@ public class ExportBillOverdueService
     }
 
     public static string FormatGroupLabel(IReadOnlyList<string> groups) =>
-        groups.Count <= 1 ? groups[0] : string.Join(" + ", groups);
+        IsCreditorOnlySelection(groups)
+            ? "Creditors · Domestic / Overseas"
+            : groups.Count <= 1 ? groups[0] : string.Join(" + ", groups);
 
     private void InvalidateGroupCaches(
         DateTime asOfDate,
@@ -755,15 +824,15 @@ public class ExportBillOverdueService
             _cache.Remove(key);
             _cache.Remove(AgingReportCacheKey(key, companyLabel, fromDate));
             _cache.Remove(AgingReportCacheKey(key, "All Companies", fromDate));
-            _cache.Remove($"{key}|{companyLabel}|xlsx-v26|{fromDate:yyyy-MM-dd}");
-            _cache.Remove($"{key}|All Companies|xlsx-v26|{fromDate:yyyy-MM-dd}");
+            _cache.Remove($"{key}|{companyLabel}|xlsx-v27|{fromDate:yyyy-MM-dd}");
+            _cache.Remove($"{key}|All Companies|xlsx-v27|{fromDate:yyyy-MM-dd}");
             _cache.Remove($"{key}|co|{companyLabel}");
         }
 
         var mergeKey = MergedUniverseCacheKey(asOfDate, groups);
         _cache.Remove(mergeKey);
         _cache.Remove(AgingReportCacheKey(mergeKey, companyLabel, fromDate));
-        _cache.Remove($"{mergeKey}|{companyLabel}|xlsx-v26|{fromDate:yyyy-MM-dd}");
+        _cache.Remove($"{mergeKey}|{companyLabel}|xlsx-v27|{fromDate:yyyy-MM-dd}");
     }
 
     public async Task<byte[]> BuildExportAsync(
@@ -779,35 +848,21 @@ public class ExportBillOverdueService
         var asOfDate = asOf.Date;
         var fromDate = ResolveDateFrom(dateFrom, asOfDate);
         var mergeKey = MergedUniverseCacheKey(asOfDate, selectedGroups);
-        var excelKey = $"{mergeKey}|{companyLabel}|xlsx-v26|{fromDate:yyyy-MM-dd}";
+        var excelKey = $"{mergeKey}|{companyLabel}|xlsx-v27|{fromDate:yyyy-MM-dd}";
         if (_cache.TryGetValue(excelKey, out byte[]? cachedExcel) && cachedExcel is { Length: > 0 })
             return cachedExcel;
 
         var ic = await GetIntercompanyExclusionAsync();
-        // Overdue sheet: hide IC + ERD. Aging sheet: factory/sister ledgers only (keep Sheet1 IC customers).
-        List<ExportBillOverdueItemDto> overdueUniverse;
-        List<ExportBillOverdueItemDto> agingUniverse;
+        var creditorAging = IsCreditorOnlySelection(selectedGroups);
+        // Single universe load; aging reuses cache. Creditor Dom/OS is applied in the aging report only.
+        var raw = await GetOrLoadMergedRowsAsync(asOfDate, selectedGroups, companyLabel);
+        var agingUniverse = ExcludeFactoryLedgersOnly(raw, ic);
+        var overdueUniverse = ExcludeIntercompany(raw, ic);
         ExportAgingReportDto? agingReport = null;
-        if (selectedGroups.Count > 1)
+        if (creditorAging || selectedGroups.Count > 1)
         {
-            overdueUniverse = new List<ExportBillOverdueItemDto>();
-            agingUniverse = new List<ExportBillOverdueItemDto>();
-            foreach (var group in selectedGroups)
-            {
-                var raw = await GetOrLoadMergedRowsAsync(asOfDate, new[] { group }, companyLabel);
-                foreach (var row in raw)
-                    row.LedgerGroup = group;
-                agingUniverse.AddRange(ExcludeFactoryLedgersOnly(raw, ic));
-                overdueUniverse.AddRange(ExcludeIntercompany(raw, ic));
-            }
             agingReport = await BuildMultiGroupAgingReportAsync(
-                selectedGroups, companyLabel, groupLabel, fromDate, asOfDate, ic);
-        }
-        else
-        {
-            var raw = await GetOrLoadMergedRowsAsync(asOfDate, selectedGroups, companyLabel);
-            agingUniverse = ExcludeFactoryLedgersOnly(raw, ic);
-            overdueUniverse = ExcludeIntercompany(raw, ic);
+                selectedGroups, companyLabel, groupLabel, fromDate, asOfDate, ic, creditorAging);
         }
 
         var bytes = BuildAttractiveWorkbook(
@@ -1084,7 +1139,9 @@ public class ExportBillOverdueService
         IReadOnlyList<string>? selectedGroups = null,
         ExportAgingReportDto? agingReport = null)
     {
-        var report = agingReport ?? BuildAgingReport(rows, companyLabel, selectedGroup, fromDate, asOfDate, selectedGroups);
+        var creditorAging = selectedGroups is { Count: > 0 } && IsCreditorOnlySelection(selectedGroups);
+        var report = agingReport ?? BuildAgingReport(
+            rows, companyLabel, selectedGroup, fromDate, asOfDate, selectedGroups, creditorAging);
         var pivot = report.PivotCompanies;
         var showCompany = report.ShowCompanyColumn;
         var multiGroup = (selectedGroups?.Count ?? 0) > 1 || report.Sections.Count > 1;
@@ -1236,7 +1293,7 @@ public class ExportBillOverdueService
         headers.Add("Customer");
         if (report.PivotCompanies)
             headers.AddRange(report.CompanyColumns);
-        headers.AddRange(AgingBucketLabels.Select(AgingBucketHeading));
+        headers.AddRange(report.Buckets.Select(b => AgingBucketHeading(b.Label)));
         headers.Add("On Account");
         headers.Add("Total (INR)");
         return headers;
