@@ -5,6 +5,7 @@
 // RULE: fabric stays on Despatch until the tax invoice maps the packing list.
 // THIS FILE: PLUS the same kg onto Despatch Godown when a roll is transferred there.
 // Still minus FROM. FIBC / Cutting unchanged. Item.StkInHand not touched.
+// Wastage: minus the fabric from the source godown, plus the wastage item on Wastage Godown.
 //
 // LINE MAP (this copy):
 //   1-13     this banner
@@ -640,6 +641,28 @@ namespace ERP
                                             }
                                         }
                                     }
+                                    if (comboWareHouseTo.Text == "Wastage Godown" && status == "Approved")
+                                    {
+                                        object wasteCode = Database.GetExecuteNonQueryCommand_retrun("SELECT wastageItemCode FROM PlantMaster WHERE companyname='"
+                                            + comboCompanyName.Text + "' and fromwarehouse='Wastage Godown'");
+                                        ItemWIPCode = Convert.ToString(wasteCode);
+                                        if (ItemWIPCode == null || ItemWIPCode.Trim() == "")
+                                            ItemWIPCode = Convert.ToString(Database.GetExecuteNonQueryCommand_retrun("select top 1 ItemCode from item where MISCATEGORY='SF' and MISGRUPITEM in ('Fabric waste','TAPE WASTE','Wastage/Scrap') and todate is null and CompanyName='"
+                                                + comboCompanyName.Text + "' order by fromdate desc "));
+                                        if (ItemWIPCode != null && ItemWIPCode.Trim() != "")
+                                        {
+                                            Database.myreader = Database.GetExecuteReaderCommand("select top 1 isnull(ItemName,''), isnull(GroupName,'') from item with(nolock) where todate is null and CompanyName='"
+                                                + comboCompanyName.Text + "' and ItemCode='" + ItemWIPCode + "'");
+                                            if (Database.myreader.Read())
+                                            {
+                                                ItemWIPName = Database.myreader[0].ToString();
+                                                groupName = Database.myreader[1].ToString();
+                                            }
+                                            Database.myreader.Close();
+                                        }
+                                        else
+                                            MessageBox.Show("Wastage item was not found. Wastage stock was not added.");
+                                    }
                                     #endregion
                                     #region Change for Run faster - remove all loop and only selected rows will be check
                                     string commaSeparatedString = String.Join(",", myRMD_inout.AsEnumerable().Select(x => x.Field<string>("vItemcode").ToString()).ToArray());
@@ -694,6 +717,19 @@ namespace ERP
                                         {
                                             if (comboWareHouseTo.Text == "FIBC Bag Godown" || comboWareHouseTo.Text == "Small Bag Godown")
                                             { }
+                                            else if (comboWareHouseTo.Text == "Wastage Godown")
+                                            {
+                                                if (ItemWIPCode != null && ItemWIPCode.Trim() != "")
+                                                {
+                                                    if (!Database.GetExecuteNonQueryCommand("update warehouse set StkInHand = isnull(stkinhand,0)+" + Math.Round(TotNetWt, 2)
+                                                        + " where CompanyName='" + comboCompanyName.Text + "' and WareHouseName='Wastage Godown' and ItemCode='" + ItemWIPCode + "'"))
+                                                    {
+                                                        Database.GetExecuteNonQueryCommand("insert into warehouse (ItemCode,ItemName,GroupName,Deptt,Unit,StkInHand,CompanyName,LoginName,WareHouseName) values('"
+                                                            + ItemWIPCode + "','" + ItemWIPName + "','" + groupName + "','RawMaterial','kgs'," + Math.Round(TotNetWt, 2)
+                                                            + ",'" + comboCompanyName.Text + "','" + FrmMain.UserName + "','Wastage Godown')");
+                                                    }
+                                                }
+                                            }
                                             else
                                             {
                                                 Database.GetExecuteNonQueryCommand("Update Warehouse set stkinHand=Round(stkinHand + " + TotNetWt + ",2) where CompanyName='"

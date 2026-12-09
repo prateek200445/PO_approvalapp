@@ -1,0 +1,4031 @@
+// =============================================================================
+// MRN-GODOWN COPY — do not compile next to original.
+// Replace frmStoreInwardsMultiPIwithoutIndent.cs after review. Search tag: MRN-GODOWN
+// Run StoreInwardsPayment_GodownName.sql on MaterialProcessing before this copy.
+//
+// RULE: the MRN screen asks for one godown, including Store Department.
+// Store Department (and a blank GodownName on old MRNs) adds Item.StkInHand.
+// Any other godown adds WareHouse.StkInHand for that item and does not touch Item.
+// GodownName is saved on StoreInwardsPayment. Edit and delete use that same book.
+// After save the godown is locked. Init starts a new MRN back on Store Department.
+// ROLL-MATERIAL: when the godown is Roll Material Godown, boxes open on this screen.
+// Loom 23 24 25 26 and needle loom 32 33 34 SMFOO161. + adds a box, v collapses it.
+// Save writes the outside card and Prod_RMD_InOut. Update and delete do that only while the roll is still on Roll Material.
+// The MRN line is the only warehouse add. Wastage / FIBC / Small Bag are not rewritten to a WIP item.
+// The dropdown is labelMRNGodown and comboMRNGodown in the matching Designer file.
+//
+// LINE MAP (this copy), every MRN-GODOWN mark:
+//   539    EnsureMRNGodownUi(); // MRN-GODOWN
+//   564    // MRN-GODOWN helper: one godown for the whole MRN.
+//   705    // MRN-GODOWN WHERE: former UpdateStock_Item call. WHY: same qty, book chosen on the MRN.
+//   940    ApplySavedMRNGodown(textStoreInwards.Text); // MRN-GODOWN
+//   966    ResetMRNGodownForNew(); // MRN-GODOWN
+//   1057   LoadMRNGodownList(); // MRN-GODOWN
+//   1668   MessageBox.Show("Please select godown"); // MRN-GODOWN
+//   1859   + Utility.SafeConvertToDouble(txtTDS.Text) + ",'" + MRNGodownSql() + "')"); // MRN-GODOWN
+//   2732   ApplySavedMRNGodown(textStoreInwards.Text); // MRN-GODOWN
+// =============================================================================
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Data;
+using System.Drawing;
+using System.Text;
+using System.Windows.Forms;
+using System.Collections;
+namespace ERP
+{
+    public partial class frmStoreInwardsMultiPIwithoutIndent : Form
+    {
+
+        bool IsDiff = false;
+        bool IsAllCkeck = false;
+        public static bool IsPurchaseRegister = false;
+        public static string InwardNo = "";
+        private DataSet ds = new DataSet("myDs");
+        private DataTable dt = new DataTable("myDT");
+
+        DateTime dtold = new DateTime();
+        // bool IsUpdate = false;
+        DataGridTableStyle dataGridStyle = new DataGridTableStyle();
+        ComboBox cboItemCode = new ComboBox();
+        ComboBox cboAdvlicense = new ComboBox();
+
+
+        DataGridBoolColumn DtIsChecked = new DataGridBoolColumn();
+        DataGridTextBoxColumn DtItemCode = new DataGridTextBoxColumn();
+        DataGridTextBoxColumn DtItemDesc = new DataGridTextBoxColumn();
+        DataGridTextBoxColumn DtUnit = new DataGridTextBoxColumn();
+        DataGridTextBoxColumn DtOrderQty = new DataGridTextBoxColumn();
+        DataGridTextBoxColumn DtPendingQty = new DataGridTextBoxColumn();
+        DataGridTextBoxColumn DtChallanQty = new DataGridTextBoxColumn();
+        DataGridTextBoxColumn DtRecdQty = new DataGridTextBoxColumn();
+        DataGridTextBoxColumn DtAccptedQty = new DataGridTextBoxColumn();
+        DataGridTextBoxColumn DtRemarks = new DataGridTextBoxColumn();
+        DataGridTextBoxColumn DtPurpose = new DataGridTextBoxColumn();
+        DataGridTextBoxColumn DtPOUnit = new DataGridTextBoxColumn();
+        DataGridTextBoxColumn DtRate = new DataGridTextBoxColumn();
+        DataGridTextBoxColumn DtIndentSubCode = new DataGridTextBoxColumn();
+        DataGridTextBoxColumn DtPONo = new DataGridTextBoxColumn();
+        DataGridTextBoxColumn DtAdvlicense = new DataGridTextBoxColumn();
+        DataGridTextBoxColumn DtQtypcs = new DataGridTextBoxColumn();
+        DataGridTextBoxColumn DtCGSTPer = new DataGridTextBoxColumn();
+        DataGridTextBoxColumn DtCGSTAmount = new DataGridTextBoxColumn();
+        DataGridTextBoxColumn DtSGSTPer = new DataGridTextBoxColumn();
+        DataGridTextBoxColumn DtSGSTAmount = new DataGridTextBoxColumn();
+        DataGridTextBoxColumn DtIGSTPer = new DataGridTextBoxColumn();
+        DataGridTextBoxColumn DtIGSTAmount = new DataGridTextBoxColumn();
+        DataGridTextBoxColumn DtNetWt = new DataGridTextBoxColumn();
+        DataGridTextBoxColumn DtHSNCode = new DataGridTextBoxColumn();
+
+        ArrayList ArrItemCode = new ArrayList();
+        ArrayList ArrRate = new ArrayList();
+
+        string Prefix = "";
+        int TotalItemCount = 0;
+        public frmStoreInwardsMultiPIwithoutIndent()
+        {
+            InitializeComponent();
+            Tools.CallFunction.Form_Load(Form_Load, this.Name);
+        }
+
+        private void DesignTableStyle()
+        {
+            ds.Tables.Clear();
+            dt.Columns.Clear();
+            dataGrid1.TableStyles.Clear();
+            dataGridStyle.AllowSorting = false;
+            dataGridStyle.PreferredRowHeight = 24;
+            dataGridStyle.MappingName = "myDT";
+            dataGrid1.TableStyles.Add(dataGridStyle);
+
+            dataGridStyle.GridColumnStyles.Add(DtIsChecked);
+            dataGridStyle.GridColumnStyles.Add(DtItemDesc);
+            dataGridStyle.GridColumnStyles.Add(DtItemCode);
+            dataGridStyle.GridColumnStyles.Add(DtUnit);
+            dataGridStyle.GridColumnStyles.Add(DtOrderQty);
+            dataGridStyle.GridColumnStyles.Add(DtPendingQty);
+            dataGridStyle.GridColumnStyles.Add(DtChallanQty);
+            dataGridStyle.GridColumnStyles.Add(DtRecdQty);
+            dataGridStyle.GridColumnStyles.Add(DtAccptedQty);
+            dataGridStyle.GridColumnStyles.Add(DtPurpose);
+            dataGridStyle.GridColumnStyles.Add(DtRemarks);
+            dataGridStyle.GridColumnStyles.Add(DtPOUnit);
+            dataGridStyle.GridColumnStyles.Add(DtRate);
+            dataGridStyle.GridColumnStyles.Add(DtIndentSubCode);
+            dataGridStyle.GridColumnStyles.Add(DtPONo);
+            dataGridStyle.GridColumnStyles.Add(DtAdvlicense);
+            dataGridStyle.GridColumnStyles.Add(DtQtypcs);
+
+            dataGridStyle.GridColumnStyles.Add(DtCGSTPer);
+            dataGridStyle.GridColumnStyles.Add(DtCGSTAmount);
+            dataGridStyle.GridColumnStyles.Add(DtSGSTPer);
+            dataGridStyle.GridColumnStyles.Add(DtSGSTAmount);
+            dataGridStyle.GridColumnStyles.Add(DtIGSTPer);
+            dataGridStyle.GridColumnStyles.Add(DtIGSTAmount);
+            dataGridStyle.GridColumnStyles.Add(DtNetWt);
+            dataGridStyle.GridColumnStyles.Add(DtHSNCode);
+
+            DtIsChecked.HeaderText = "Check";
+            DtIsChecked.MappingName = "Check";
+            DtIsChecked.Width = 50;
+
+
+            DtItemCode.HeaderText = "ItemCode";
+            DtItemCode.MappingName = "ItemCode";
+            DtItemCode.Width = 90;
+            DtItemCode.ReadOnly = true;
+
+            DtItemDesc.HeaderText = "ItemDesc";
+            DtItemDesc.MappingName = "ItemDesc";
+            DtItemDesc.Width = 480;
+            DtItemDesc.ReadOnly = true;
+
+            DtUnit.HeaderText = "IndentUnit";
+            DtUnit.MappingName = "IndentUnit";
+            DtUnit.Width = 100;
+            DtUnit.ReadOnly = true;
+
+            DtOrderQty.HeaderText = "OrderQty";
+            DtOrderQty.MappingName = "OrderQty";
+            DtOrderQty.Width = 80;
+            DtOrderQty.ReadOnly = true;
+
+            DtPendingQty.HeaderText = "PendingQty";
+            DtPendingQty.MappingName = "PendingQty";
+            DtPendingQty.Width = 140;
+            DtPendingQty.ReadOnly = true;
+
+            DtChallanQty.HeaderText = "ChallanQty";
+            DtChallanQty.MappingName = "ChallanQty";
+            DtChallanQty.Width = 100;
+
+            DtRecdQty.HeaderText = "RecdQty";
+            DtRecdQty.MappingName = "RecdQty";
+            DtRecdQty.Width = 100;
+
+            DtAccptedQty.HeaderText = "AcceptedQty";
+            DtAccptedQty.MappingName = "AcceptedQty";
+            DtAccptedQty.Width = 100;
+
+            DtPurpose.HeaderText = "Purpose";
+            DtPurpose.MappingName = "Purpose";
+            DtPurpose.Width = 100;
+
+            DtRemarks.HeaderText = "Remarks";
+            DtRemarks.MappingName = "Remarks";
+            DtRemarks.Width = 100;
+
+            DtPOUnit.HeaderText = "POUnit";
+            DtPOUnit.MappingName = "POunit";
+            DtPOUnit.Width = 100;
+            DtPOUnit.ReadOnly = true;
+
+            DtRate.HeaderText = "Rate";
+            DtRate.MappingName = "Rate";
+            DtRate.Width = 100;
+            DtRate.ReadOnly = true;
+
+
+            DtIndentSubCode.HeaderText = "IndentSubCode";
+            DtIndentSubCode.MappingName = "IndentSubCode";
+            DtIndentSubCode.Width = 140;
+            DtIndentSubCode.ReadOnly = true;
+
+            DtPONo.HeaderText = "PONo";
+            DtPONo.MappingName = "PONo";
+            DtPONo.Width = 140;
+            DtPONo.ReadOnly = true;
+
+            DtAdvlicense.HeaderText = "Advancelicense";
+            DtAdvlicense.MappingName = "Advancelicense";
+            DtAdvlicense.Width = 140;
+            DtAdvlicense.ReadOnly = false;
+
+            DtQtypcs.HeaderText = "Qtypcs";
+            DtQtypcs.MappingName = "Qtypcs";
+            DtQtypcs.Width = 140;
+            DtQtypcs.ReadOnly = false;
+
+            DtCGSTPer.HeaderText = "CGSTper";
+            DtCGSTPer.MappingName = "CGSTper";
+            DtCGSTPer.Width = 50;
+
+            DtCGSTAmount.HeaderText = "CGSTAmount";
+            DtCGSTAmount.MappingName = "CGSTAmount";
+            DtCGSTAmount.Width = 50;
+
+            DtSGSTPer.HeaderText = "SGSTper";
+            DtSGSTPer.MappingName = "SGSTper";
+            DtSGSTPer.Width = 50;
+
+            DtSGSTAmount.HeaderText = "SGSTAmount";
+            DtSGSTAmount.MappingName = "SGSTAmount";
+            DtSGSTAmount.Width = 50;
+
+            DtIGSTPer.HeaderText = "IGSTper";
+            DtIGSTPer.MappingName = "IGSTper";
+            DtIGSTPer.Width = 50;
+
+            DtIGSTAmount.HeaderText = "IGSTAmount";
+            DtIGSTAmount.MappingName = "IGSTAmount";
+            DtIGSTAmount.Width = 50;
+
+            DtNetWt.HeaderText = "NetWT";
+            DtNetWt.MappingName = "NetWT";
+            DtNetWt.Width = 50;
+
+            DtHSNCode.HeaderText = "HSNCODE";
+            DtHSNCode.MappingName = "HSNCODE";
+            DtHSNCode.Width = 50;
+            DtHSNCode.ReadOnly = true;
+
+            dataGrid1.AllowSorting = false;
+            dataGrid1.CaptionText = "Item Information";
+            dataGrid1.BackgroundColor = System.Drawing.Color.Lavender;
+            // Set DataGrid Caption Background Color
+            dataGrid1.CaptionBackColor = System.Drawing.Color.SlateBlue;
+            // Set DataGrid Caption Foreground Color
+            dataGrid1.CaptionForeColor = System.Drawing.Color.LemonChiffon;
+            // Set DataGrid Parent Rows Background Color
+            dataGrid1.ParentRowsBackColor = System.Drawing.Color.Lavender;
+            // Set DataGrid Parent Rows Foreground Color
+            dataGrid1.ParentRowsForeColor = System.Drawing.Color.SlateBlue;
+
+
+
+            ds.Tables.Add(dt);
+            DataColumn dc = new DataColumn("Check", System.Type.GetType("System.Boolean"));
+            dt.Columns.Add(dc);
+            dc = new DataColumn("Itemcode", System.Type.GetType("System.String"));
+            dt.Columns.Add(dc);
+            dc = new DataColumn("ItemDesc", System.Type.GetType("System.String"));
+            dt.Columns.Add(dc);
+            dc = new DataColumn("OrderQty", System.Type.GetType("System.String"));
+            dt.Columns.Add(dc);
+            dc = new DataColumn("IndentUnit", System.Type.GetType("System.String"));
+            dt.Columns.Add(dc);
+            dc = new DataColumn("PendingQty", System.Type.GetType("System.String"));
+            dt.Columns.Add(dc);
+            dc = new DataColumn("ChallanQty", System.Type.GetType("System.String"));
+            dt.Columns.Add(dc);
+            dc = new DataColumn("RecdQty", System.Type.GetType("System.String"));
+            dt.Columns.Add(dc);
+            dc = new DataColumn("AcceptedQty", System.Type.GetType("System.String"));
+            dt.Columns.Add(dc);
+            dc = new DataColumn("Purpose", System.Type.GetType("System.String"));
+            dt.Columns.Add(dc);
+            dc = new DataColumn("Remarks", System.Type.GetType("System.String"));
+            dt.Columns.Add(dc);
+            dc = new DataColumn("POUnit", System.Type.GetType("System.String"));
+            dt.Columns.Add(dc);
+            dc = new DataColumn("Rate", System.Type.GetType("System.String"));
+            dt.Columns.Add(dc);
+            dc = new DataColumn("IndentSubCode", System.Type.GetType("System.String"));
+            dt.Columns.Add(dc);
+            dc = new DataColumn("PONo", System.Type.GetType("System.String"));
+            dt.Columns.Add(dc);
+            dc = new DataColumn("Advancelicense", System.Type.GetType("System.String"));
+            dt.Columns.Add(dc);
+            dc = new DataColumn("Qtypcs", System.Type.GetType("System.String"));
+            dt.Columns.Add(dc);
+
+            dc = new DataColumn("CGSTPer", System.Type.GetType("System.String"));
+            dt.Columns.Add(dc);
+            dc = new DataColumn("CGSTAmount", System.Type.GetType("System.String"));
+            dt.Columns.Add(dc);
+            dc = new DataColumn("SGSTPer", System.Type.GetType("System.String"));
+            dt.Columns.Add(dc);
+            dc = new DataColumn("SGSTAmount", System.Type.GetType("System.String"));
+            dt.Columns.Add(dc);
+            dc = new DataColumn("IGSTPer", System.Type.GetType("System.String"));
+            dt.Columns.Add(dc);
+            dc = new DataColumn("IGSTAmount", System.Type.GetType("System.String"));
+            dt.Columns.Add(dc);
+            dc = new DataColumn("NetWT", System.Type.GetType("System.String"));
+            dt.Columns.Add(dc);
+            dc = new DataColumn("HSNCODE", System.Type.GetType("System.String"));
+            dt.Columns.Add(dc);
+
+
+            cboAdvlicense.Width = 120;
+            DtAdvlicense.TextBox.Controls.Add(cboAdvlicense);
+
+            cboAdvlicense.SelectedIndexChanged += new EventHandler(cboSelectedIndexChanged);
+            cboAdvlicense.Leave += new EventHandler(cboSelectedIndexChanged);
+
+            DtChallanQty.TextBox.Leave += LeaveChalln;
+            DtAccptedQty.TextBox.Leave += (LeaveAcceted);
+            DtRate.TextBox.Leave += (LeaveAcceted);
+
+            DtChallanQty.TextBox.KeyPress += (Keypress);
+            DtRate.TextBox.KeyPress += (Keypress);
+            DtAccptedQty.TextBox.KeyPress += (Keypress);
+            DtRecdQty.TextBox.KeyPress += (Keypress);
+
+            //DtCGSTPer.TextBox.Leave += (LeaveAcceted);
+            //DtSGSTPer.TextBox.Leave += (LeaveAcceted);
+            //DtIGSTPer.TextBox.Leave += (LeaveAcceted);
+            //DtSGSTAmount.TextBox.Leave += (LeaveAcceted);
+            //DtCGSTAmount.TextBox.Leave += (LeaveAcceted);
+            //DtIGSTAmount.TextBox.Leave += (LeaveAcceted);
+        }
+
+        private void Keypress(object sender, KeyPressEventArgs e)
+        {
+
+            try
+            {
+                // Verify that the pressed key isn't CTRL or any non-numeric digit
+                if (!char.IsControl(e.KeyChar) && !char.IsDigit(e.KeyChar) && (e.KeyChar != '.'))
+                {
+                    e.Handled = true;
+                }
+                if (e.KeyChar == (char)Keys.Back)
+                {
+                    e.Handled = false;
+                    return;
+                }
+                // If you want, you can allow decimal (float) numbers
+                if (((sender as TextBox).Text.IndexOf('.') > -1))
+                {
+                    string strtext = (sender as TextBox).Text;
+                    strtext = strtext.Substring(strtext.IndexOf('.') + 1);
+                    if (strtext.Length > 2)
+                        e.Handled = true;
+                }
+
+            }
+            catch (Exception ex)
+            {
+
+            }
+
+        }
+        private void LeaveAcceted(object sender, System.EventArgs e)
+        {
+            try
+            {
+                if (!btnSave.Enabled) return;
+                double dblcgstper = 0;
+                double dblsgstper = 0;
+                double dbligstper = 0;
+                double dblcgstAmt = 0;
+                double dblsgstAmt = 0;
+                double dbligstAmt = 0;
+
+
+                double rate = 0;
+                double qty = 0;
+
+                //rate = Math.Round(Utility.SafeConvertToDouble(ds.Tables["myDT"].Rows[dataGrid1.CurrentRowIndex]["Rate"].ToString()), 3);
+                ///
+                /// ADD ERPRateDigit 
+                /// 16-06-2020
+                /// Change by nikhil
+                ///
+                rate = Math.Round(Utility.SafeConvertToDouble(ds.Tables["myDT"].Rows[dataGrid1.CurrentRowIndex]["Rate"].ToString()), FrmMain.ERPRateDigit);
+                ds.Tables["myDT"].Rows[dataGrid1.CurrentRowIndex]["Rate"] = rate;
+
+
+                //qty = Math.Round(Utility.SafeConvertToDouble(ds.Tables["myDT"].Rows[dataGrid1.CurrentRowIndex]["AcceptedQty"].ToString()), 3);
+                /// ADD ERPQtyDigit 
+                /// 16-06-2020
+                /// Change by nikhil
+                ///
+                qty = Math.Round(Utility.SafeConvertToDouble(ds.Tables["myDT"].Rows[dataGrid1.CurrentRowIndex]["AcceptedQty"].ToString()), FrmMain.ERPQtyDigit);
+                ds.Tables["myDT"].Rows[dataGrid1.CurrentRowIndex]["AcceptedQty"] = qty;
+                dblcgstper = Utility.SafeConvertToDouble(ds.Tables["myDT"].Rows[dataGrid1.CurrentRowIndex]["CGSTper"].ToString());
+                dblsgstper = Utility.SafeConvertToDouble(ds.Tables["myDT"].Rows[dataGrid1.CurrentRowIndex]["SGSTper"].ToString());
+                dbligstper = Utility.SafeConvertToDouble(ds.Tables["myDT"].Rows[dataGrid1.CurrentRowIndex]["IGSTper"].ToString());
+
+                //dblcgstAmt = Math.Round((rate * qty) * dblcgstper / 100, 2);
+                //dblsgstAmt = Math.Round((rate * qty) * dblsgstper / 100, 2);
+                //dbligstAmt = Math.Round((rate * qty) * dbligstper / 100, 2);
+
+                /// ADD ERPAmoutnDigit 
+                /// 16-06-2020
+                /// Change by nikhil
+                ///
+
+                dblcgstAmt = Math.Round((rate * qty) * dblcgstper / 100, FrmMain.ERPAmoutnDigit);
+                dblsgstAmt = Math.Round((rate * qty) * dblsgstper / 100, FrmMain.ERPAmoutnDigit);
+                dbligstAmt = Math.Round((rate * qty) * dbligstper / 100, FrmMain.ERPAmoutnDigit);
+
+                ds.Tables["myDT"].Rows[dataGrid1.CurrentRowIndex]["CGSTAmount"] = dblcgstAmt.ToString();
+                ds.Tables["myDT"].Rows[dataGrid1.CurrentRowIndex]["SGSTAmount"] = dblsgstAmt.ToString();
+                ds.Tables["myDT"].Rows[dataGrid1.CurrentRowIndex]["IGSTAmount"] = dbligstAmt.ToString();
+
+
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("LeaveAcceted:" + ex.Message);
+            }
+        }
+        private void LeaveChalln(object sender, System.EventArgs e)
+        {
+            try
+            {
+                if (!btnSave.Enabled) return;
+                //double challanqty = Math.Round(Utility.SafeConvertToDouble(ds.Tables["myDT"].Rows[dataGrid1.CurrentRowIndex]["ChallanQty"]), 3);
+                ///
+                /// ADD ERPQtyDigit 
+                /// 16-06-2020
+                /// Change by nikhil
+                ///
+                double challnqty = Math.Round(Utility.SafeConvertToDouble(ds.Tables["myDT"].Rows[dataGrid1.CurrentRowIndex]["ChallanQty"].ToString()), FrmMain.ERPQtyDigit);
+                ds.Tables["myDT"].Rows[dataGrid1.CurrentRowIndex]["RecdQty"] = challnqty;
+                ds.Tables["myDT"].Rows[dataGrid1.CurrentRowIndex]["AcceptedQty"] = challnqty;
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("LeaveChallan:" + ex.Message);
+            }
+        }
+
+        private void cboSelectedIndexChanged(object sender, System.EventArgs e)
+        {
+            ds.Tables["myDT"].Rows[dataGrid1.CurrentRowIndex]["Advancelicense"] = cboAdvlicense.Text;
+        }
+
+        private void Form_Load()
+        {
+            btnDelete.Enabled = false;
+            textBoxExice.Enabled = false;
+            //checkedListBox1.Visible = false;
+            comboInwardType.SelectedIndex = 0;
+            comboInwardTypeAmt.SelectedIndex = 0;
+            Cursor = Cursors.WaitCursor;
+            lvTextFile.Visible = false;
+
+            dateTimePicker1.CustomFormat = Tools.ToolsCommonFunction.ERPDateSettings();
+            dateTimePicker1.Format = DateTimePickerFormat.Custom;
+
+            dateTimeChallan.CustomFormat = Tools.ToolsCommonFunction.ERPDateSettings();
+            dateTimeChallan.Format = DateTimePickerFormat.Custom;
+
+            dateTimeForm.CustomFormat = Tools.ToolsCommonFunction.ERPDateSettings();
+            dateTimeForm.Format = DateTimePickerFormat.Custom;
+
+            dateTimeBill.CustomFormat = Tools.ToolsCommonFunction.ERPDateSettings();
+            dateTimeBill.Format = DateTimePickerFormat.Custom;
+
+            dateBLDate.CustomFormat = Tools.ToolsCommonFunction.ERPDateSettings();
+            dateBLDate.Format = DateTimePickerFormat.Custom;
+
+            btnUpdate.Enabled = false;
+
+            string strsql = "";
+            if (Database.OpenConnection(Utility.MaterialConnectionString))
+            {
+
+                strsql = ("select name from factoryinfo");
+                mmCommonFunction.Loadcombo(comboCompanyName, strsql, Utility.MaterialConnectionString);
+                strsql = ("select * from PurchaseCategory");
+                mmCommonFunction.Loadcombo(comboReport, strsql, Utility.MaterialConnectionString);
+                strsql = ("select distinct(transportname) as transportname from storeinwardspayment order by transportname");
+                mmCommonFunction.Loadcombo(comboTransportName, strsql, Utility.MaterialConnectionString);
+                strsql = ("select ItemName from Item where companyname = '" + comboCompanyName.Text + "' order by itemname");
+                mmCommonFunction.Loadcombo(comboItemName, strsql, Utility.MaterialConnectionString);
+                strsql = ("select PaymentTermname  from paymenttermsmaster where Type='Purchase' and isdelflag=0  order by paymenttermname");
+                mmCommonFunction.Loadcombo(comboPaymentTerms, strsql, Utility.MaterialConnectionString);
+                //strsql = ("select firmname from Vendor where isnull(IsClosed,0)=0  order by firmname");
+                //mmCommonFunction.Loadcombo(comboPartyName, strsql, Utility.MaterialConnectionString);
+                strsql = ("select distinct(category) as category from categorymaster order by category");
+                mmCommonFunction.Loadcombo(comboCategory, strsql, Utility.MaterialConnectionString);
+                Database.Closeconnection();
+            }
+            if (comboCompanyName.Items.Count > 0)
+                comboCompanyName.SelectedIndex = 0;
+            if (comboReport.Items.Count > 0)
+                comboReport.SelectedIndex = 0;
+            if (comboDeptt.Items.Count > 0)
+                comboDeptt.SelectedIndex = 0;
+            comboTypeOfPO.SelectedIndex = 0;
+            comboYear.Text = frmDefaultVale.Year;
+            comboCompanyName.Text = frmDefaultVale.CompanyName;
+
+
+            if (Database.OpenConnection(Utility.DespacthConnectionString))
+            {
+                strsql = "select advlicenseno from advlicense  where companyname = '" + comboCompanyName.Text + "' order by advlicenseno";
+                mmCommonFunction.Loadcombo(comboAdvanceLicense, strsql, Utility.DespacthConnectionString);
+                mmCommonFunction.Loadcombo(cboAdvlicense, strsql, Utility.DespacthConnectionString);
+
+            }
+            if (Database.OpenConnection(Utility.MaterialConnectionString))
+            {
+                strsql = ("select Ledgername from ledgermaster where category = 'Expense' and companyname = '" + comboCompanyName.Text + "' order by Ledgername");
+                mmCommonFunction.Loadcombo(comboExpenseHead, strsql, Utility.MaterialConnectionString);
+            }
+            if (comboExpenseHead.Items.Count > 0)
+                comboExpenseHead.SelectedIndex = 0;
+            DesignTableStyle();
+
+            if (IsPurchaseRegister)
+            {
+                textStoreInwards.Text = InwardNo;
+                ReadData(true);
+            }
+
+            groupFormtoissue.Visible = false;
+            DateTime dt = dateTimePicker1.Value;
+            comboYear.Text = Utility.YRfromDate(dt);
+            if (frmDefaultVale.Year != Utility.YRfromDate(dt))
+            {
+                dateTimePicker1.Value = AccountCommonFunction.EndYearStart();
+                comboYear.Text = frmDefaultVale.Year;
+            }
+            else
+                comboYear.Text = frmDefaultVale.Year;
+            EnsureMRNGodownUi(); // MRN-GODOWN
+            Cursor = Cursors.Arrow;
+        }
+
+        private void frmStoreInwardsGrid_Load(object sender, EventArgs e)
+        {
+
+        }
+
+
+
+        private double GetStock_Item(string Itemcode)
+        {
+            double StockInHand = 0;
+
+            Database.myreader = Database.GetExecuteReaderCommand("select StkInHand from item where itemcode ='" + Itemcode + "' and CompanyName ='"
+                 + comboCompanyName.Text + "'");
+            if (Database.myreader.Read())
+                StockInHand = Convert.ToDouble(Database.myreader["StkInHand"].ToString());
+            Database.myreader.Close();
+
+            return StockInHand;
+        }
+
+        
+        // MRN-GODOWN helper: one godown for the whole MRN.
+        // Store Department or a blank old MRN -> Item.StkInHand.
+        // Any other name -> WareHouse.StkInHand. Same signed qty as UpdateStock_Item.
+        private const string MRNStoreBook = "Store Department";
+        private MrnRollMaterial mrnRolls;
+        private string mrnRollPass = "";
+        private bool mrnRollDone;
+
+        private void AttachRollMaterial()
+        {
+            if (mrnRolls != null || comboMRNGodown == null)
+                return;
+            mrnRolls = new MrnRollMaterial(this, comboMRNGodown,
+                delegate { return comboCompanyName.Text; },
+                delegate { return comboCompanyName.SelectedValue == null ? "" : comboCompanyName.SelectedValue.ToString(); },
+                delegate { return comboPartyName.Text; },
+                delegate { return textBillNo.Text; },
+                delegate { return dateTimePicker1.Value; },
+                delegate { return ReadRollLines(); });
+        }
+
+        private void ArmRollPass(string pass)
+        {
+            mrnRollDone = false;
+            mrnRollPass = pass;
+        }
+
+        private void ConsumeRollPass()
+        {
+            if (mrnRollDone || mrnRollPass.Length == 0 || mrnRolls == null)
+                return;
+            mrnRollDone = true;
+            string pass = mrnRollPass;
+            mrnRollPass = "";
+            string srno = pass == "save" ? Prefix : textStoreInwards.Text;
+            bool ok = pass == "delete" ? mrnRolls.Release(srno, true) : (pass == "update" ? mrnRolls.Replace(srno) : mrnRolls.Write(srno));
+            if (!ok)
+                throw new ApplicationException("Roll material was not saved.");
+        }
+
+        private List<MrnRollMaterial.Line> ReadRollLines()
+        {
+            List<MrnRollMaterial.Line> list = new List<MrnRollMaterial.Line>();
+            for (int i = 0; i < dataGrid1.VisibleRowCount; i++)
+            {
+                if (Convert.ToString(dataGrid1[i, 0]) != "True")
+                    continue;
+                string code = Convert.ToString(dataGrid1[i, 2]).Trim();
+                if (code.Length == 0)
+                    continue;
+                list.Add(new MrnRollMaterial.Line(code, Utility.SafeConvertToDouble(Convert.ToString(dataGrid1[i, 8]))));
+            }
+            return list;
+        }
+
+        private void EnsureMRNGodownUi()
+        {
+            AttachRollMaterial();
+            // MRN-GODOWN: comboMRNGodown is created in the designer, on the right of the title bar.
+            if (comboMRNGodown.Items.Count > 0)
+                return;
+            LoadMRNGodownList();
+        }
+
+        private void LoadMRNGodownList()
+        {
+            if (comboMRNGodown == null)
+                return;
+            string keep = comboMRNGodown.Text;
+            bool enabled = comboMRNGodown.Enabled;
+            comboMRNGodown.Items.Clear();
+            comboMRNGodown.Items.Add(MRNStoreBook);
+            if (comboCompanyName.Text.Trim().Length > 0 && Database.OpenConnection(Utility.MaterialConnectionString))
+            {
+                Database.myreader = Database.GetExecuteReaderCommand("SELECT warehousename FROM warehousemaster WHERE companyname='"
+                    + comboCompanyName.Text.Replace("'", "''") + "' ORDER BY warehousename");
+                while (Database.myreader.Read())
+                {
+                    string name = Database.myreader[0].ToString().Trim();
+                    if (name.Length > 0 && !comboMRNGodown.Items.Contains(name))
+                        comboMRNGodown.Items.Add(name);
+                }
+                Database.myreader.Close();
+            }
+            if (keep.Length > 0 && comboMRNGodown.Items.Contains(keep))
+                comboMRNGodown.Text = keep;
+            else if (comboMRNGodown.Items.Count > 0)
+                comboMRNGodown.SelectedIndex = 0;
+            comboMRNGodown.Enabled = enabled;
+        }
+
+        private bool IsStoreBook(string godown)
+        {
+            string g = (godown ?? "").Trim();
+            return g.Length == 0
+                || string.Equals(g, MRNStoreBook, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(g, "Store Godown", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private string MRNGodownName()
+        {
+            if (comboMRNGodown == null || comboMRNGodown.Text.Trim().Length == 0)
+                return MRNStoreBook;
+            return comboMRNGodown.Text.Trim();
+        }
+
+        private string MRNGodownSql()
+        {
+            return MRNGodownName().Replace("'", "''");
+        }
+
+        private void ApplySavedMRNGodown(string srno)
+        {
+            EnsureMRNGodownUi();
+            string saved = "";
+            if (srno != null && srno.Trim().Length > 0 && Database.OpenConnection(Utility.MaterialConnectionString))
+            {
+                Database.myreader = Database.GetExecuteReaderCommand("select isnull(GodownName,'') from storeinwardspayment where srno = '"
+                    + srno.Replace("'", "''") + "'");
+                if (Database.myreader.Read())
+                    saved = Database.myreader[0].ToString().Trim();
+                Database.myreader.Close();
+            }
+            if (saved.Length == 0)
+                saved = MRNStoreBook;
+            if (!comboMRNGodown.Items.Contains(saved))
+                comboMRNGodown.Items.Add(saved);
+            comboMRNGodown.Text = saved;
+            comboMRNGodown.Enabled = string.IsNullOrWhiteSpace(srno);
+        }
+
+        private void ResetMRNGodownForNew()
+        {
+            EnsureMRNGodownUi();
+            comboMRNGodown.Enabled = true;
+            LoadMRNGodownList();
+            if (comboMRNGodown.Items.Contains(MRNStoreBook))
+                comboMRNGodown.Text = MRNStoreBook;
+            comboMRNGodown.Enabled = true;
+        }
+
+        private double ConvertMRNStockQty(string itemCode, double stock, string poUnit)
+        {
+            string itemunit = "";
+            Database.myreader = Database.GetExecuteReaderCommand("select unit from item where itemcode ='"
+                + itemCode.Replace("'", "''") + "' and CompanyName ='" + comboCompanyName.Text.Replace("'", "''") + "'");
+            if (Database.myreader.Read())
+                itemunit = Database.myreader["unit"].ToString();
+            Database.myreader.Close();
+            if (poUnit == "MT" && (itemunit == "KG" || itemunit == "KGS"))
+                stock = stock * 1000;
+            return stock;
+        }
+
+        private void UpdateWarehouseStock(string itemCode, double stock, string godown)
+        {
+            string code = itemCode.Replace("'", "''");
+            string company = comboCompanyName.Text.Replace("'", "''");
+            string wh = godown.Replace("'", "''");
+            int rec = Convert.ToInt32(Database.GetExecuteNonQueryCommand_retrun("Select count(*) from Warehouse where itemcode='"
+                + code + "' and companyname='" + company + "' and warehousename='" + wh + "'"));
+            if (rec == 0)
+            {
+                Database.GetExecuteNonQueryCommand("Insert into warehouse (ItemCode,ItemName,GroupName,Deptt,Minlevel,Maxlevel,ReOrder,Unit,StkInHand,TypeVendor,NameVendor,EmailVendor,QtyOrder,MnthlyConsum,Rate,CompanyName,LoginName,Dummy1,OpeningStock,SubGroupName,WareHouseName) "
+                    + "select ItemCode,ItemName,GroupName,Deptt,Minlevel,Maxlevel,ReOrder,Unit,0 StkInHand,TypeVendor,NameVendor,EmailVendor,QtyOrder,MnthlyConsum,Rate,CompanyName,LoginName,Dummy1,OpeningStock,SubGroupName,'"
+                    + wh + "' from item where itemcode='" + code + "' and companyname='" + company + "'");
+            }
+            Database.GetExecuteNonQueryCommand("update warehouse set StkInHand = isnull(StkInHand,0) + (" + stock
+                + ") where itemcode = '" + code + "' and CompanyName = '" + company + "' and WareHouseName = '" + wh + "'");
+            string itemname = ProductionCommonFunction.GetItemName(itemCode);
+            if (stock > 0)
+                ProductionCommonFunction.WareHouseStoreinwards(itemCode, itemname, stock, dateTimePicker1.Value, comboCompanyName.Text, godown, "");
+            else if (stock < 0)
+                ProductionCommonFunction.WareHouseStoreoutwards(itemCode, itemname, 0 - stock, dateTimePicker1.Value, comboCompanyName.Text, godown, "");
+        }
+
+        private void PostMRNQty(string itemCode, double stock, string poUnit)
+        {
+            // MRN-GODOWN WHERE: former UpdateStock_Item call. WHY: same qty, book chosen on the MRN.
+            string godown = MRNGodownName();
+            if (IsStoreBook(godown))
+                UpdateStock_Item(itemCode, stock, poUnit);
+            else
+                UpdateWarehouseStock(itemCode, ConvertMRNStockQty(itemCode, stock, poUnit), godown);
+            ConsumeRollPass();
+        }
+
+        private void UpdateStock_Item(string ItemCode, double Stock, string POUnit)
+        {
+            string itemunit = "";
+            Database.myreader = Database.GetExecuteReaderCommand("select unit from item where itemcode ='"
+                + ItemCode + "' and CompanyName ='" + comboCompanyName.Text + "'");
+            if (Database.myreader.Read())
+                itemunit = Database.myreader["unit"].ToString();
+            Database.myreader.Close();
+
+
+            if (POUnit == "MT" && (itemunit == "KG" || itemunit == "KGS"))
+                Stock = Stock * 1000;
+
+            Database.GetExecuteNonQueryCommand("update item set stkInhand = stkinhand + " + Stock
+                                 + "where itemcode = '" + ItemCode + "' and Companyname = '"
+                                 + comboCompanyName.Text + "'");
+        }
+
+        private void UpdatePendingQty_FinalQuotation(string purchasecode, double Qty, string SubCode)
+        {
+            Database.GetExecuteNonQueryCommand("update purchaseinvoiceitem set BalanceQty = " + Qty
+                      + "where orderno = '" + purchasecode + "' and Subcode  = '" + SubCode + "'");
+        }
+
+        private void UpdatePendingQty_FinalQuotation_Itemcode(string purchasecode, double Qty, string Itemcode)
+        {
+            Database.GetExecuteNonQueryCommand("update purchaseinvoiceitem set BalanceQty = " + Qty
+                      + "where orderno = '" + purchasecode + "' and itemcode  = '" + Itemcode + "'");
+        }
+
+
+        private double GetUnitConversion(string ItemCode, string unit, string POUnit, double POQty)
+        {
+            double qty = 0;
+            bool IsAvail = false;
+            if (unit != POUnit)
+            {
+                Database.myreader = Database.GetExecuteReaderCommand("select unitconv from unitconversion where itemcode = '"
+                  + ItemCode + "' and fromunit = '" + unit + "' and tounit = '" + POUnit + "'");
+                if (Database.myreader.Read())
+                {
+                    qty = POQty / Convert.ToDouble(Database.myreader[0].ToString());
+                    IsAvail = true;
+                }
+                Database.myreader.Close();
+                if (!IsAvail)
+                    qty = POQty;
+            }
+            else
+                qty = POQty;
+            return qty;
+        }
+
+
+
+
+        private bool CheckUnitConversion_IndentNo(string ItemCode, string unit, string POUnit, string IndentNo)
+        {
+            bool IsAvail = false;
+            if (unit.ToUpper() != POUnit.ToUpper())
+            {
+                Database.OpenConnection(Utility.MaterialConnectionString);
+                Database.myreader = Database.GetExecuteReaderCommand("select unitconv from unitconversion where itemcode = '"
+                  + ItemCode + "' and fromunit = '" + unit + "' and tounit = '" + POUnit + "' and IndentNo = '"
+                  + IndentNo + "'");
+                if (Database.myreader.Read())
+                    IsAvail = true;
+                Database.myreader.Close();
+                Database.Closeconnection();
+            }
+            else
+                IsAvail = true;
+
+            return IsAvail;
+        }
+
+        private void comboTypeOfPO_SelectedIndexChanged(object sender, EventArgs e)
+        {
+            if (Database.OpenConnection(Utility.MaterialConnectionString))
+            {
+                Database.myreader = Database.GetExecuteReaderCommand("select * from PurchaseCategory where Category = '" + comboReport.Text + "'");
+                if (Database.myreader.Read())
+                    Prefix = Database.myreader[2].ToString();
+                Database.myreader.Close();
+                Database.Closeconnection();
+            }
+
+
+            dt.Rows.Clear();
+            checkedListBox1.Items.Clear();
+            if (comboTypeOfPO.SelectedIndex == 0)
+            {
+                if (Database.OpenConnection(Utility.MaterialConnectionString))
+                {
+                    Database.myreader = Database.GetExecuteReaderCommand("select PurchaseCode from  PurchasePayment where TypeOfPO = '" + comboTypeOfPO.Text
+                                     + "' and Companyname = '" + comboCompanyName.Text + "'");
+                    while (Database.myreader.Read())
+                        checkedListBox1.Items.Add(Database.myreader["PurchaseCode"].ToString());
+                    Database.myreader.Close();
+                    Database.Closeconnection();
+                }
+            }
+            else
+            {
+                if (Database.OpenConnection(Utility.MaterialConnectionString))
+                {
+                    Database.myreader = Database.GetExecuteReaderCommand("select PurchaseCode from  PurchasePayment where TypeOfPO = '" + comboTypeOfPO.Text
+                                    + "' and Companyname = '" + comboCompanyName.Text
+                                    + "' and PurchaseCode like '%" + Prefix + "/%'");
+                    while (Database.myreader.Read())
+                        checkedListBox1.Items.Add(Database.myreader["PurchaseCode"].ToString());
+                    Database.myreader.Close();
+                    Database.Closeconnection();
+                }
+            }
+        }
+
+
+        private void textStoreInwards_MouseDoubleClick(object sender, MouseEventArgs e)
+        {
+            try
+            {
+                if (Database.OpenConnection(Utility.MaterialConnectionString))
+                {
+                    string Compname = "";
+                    string PartyName = "";
+                    string PONo = "";
+                    string Reportname = "";
+                    //IsUpdate = false;
+                    ArrItemCode.Clear();
+                    dt.Rows.Clear();
+                    DataRow dr;
+
+                    Database.myreader = Database.GetExecuteReaderCommand("select * from Vw_StoreInwards where SrNo = '"
+                                  + textStoreInwards.Text + "' and PONo != 'No PO'");
+                    while (Database.myreader.Read())
+                    {
+                        //  IsUpdate = true;
+                        btnUpdate.Enabled = true;
+                        btnSave.Enabled = false;
+                        ArrItemCode.Add(Database.myreader["IndentSubCode"].ToString());
+                        dr = dt.NewRow();
+                        dr[0] = "True";
+                        dr[2] = Database.myreader["ItemName"].ToString();
+                        dr[1] = Database.myreader["ItemCode"].ToString();
+                        dr[4] = Database.myreader["Unit"].ToString();
+                        dr[3] = Database.myreader["OrderQty"].ToString();
+                        dr[5] = Database.myreader["PendingQty"].ToString();
+                        dr[6] = Database.myreader["ChallanQty"].ToString();
+                        dr[7] = Database.myreader["RecdQty"].ToString();
+                        dr[8] = Database.myreader["AcceptedQty"].ToString();
+                        dr[9] = Database.myreader["Purpose"].ToString();
+                        dr[10] = Database.myreader["Expr1"].ToString();
+                        dr[12] = Database.myreader["Rate"].ToString();
+                        dr[13] = Database.myreader["IndentSubCode"].ToString();
+                        dr[15] = Database.myreader["Advlicenseno"].ToString();
+                        dr[16] = Database.myreader["Qtypcs"].ToString();
+
+                        dr[17] = Database.myreader["CGSTPer"].ToString();
+                        dr[18] = Database.myreader["CGSTAmount"].ToString();
+                        dr[19] = Database.myreader["SGSTPer"].ToString();
+                        dr[20] = Database.myreader["SGSTAmount"].ToString();
+                        dr[21] = Database.myreader["IGSTPer"].ToString();
+                        dr[22] = Database.myreader["IGSTAmount"].ToString();
+                        dr[23] = Database.myreader["NetWt"].ToString();
+
+                        dateTimePicker1.Value = (DateTime)(Database.myreader["sysDate"]);
+                        PartyName = Database.myreader["PartyName"].ToString();
+                        comboDeptt.Text = Database.myreader["Deptt"].ToString();
+                        textDorOfBill.Text = Database.myreader["DorOfBill"].ToString();
+                        textVehicalNo.Text = Database.myreader["VehicalNo"].ToString();
+                        textBillNo.Text = Database.myreader["BillNo"].ToString();
+                        comboTransportName.Text = Database.myreader["TransportName"].ToString();
+                        textLRNoDate.Text = Database.myreader["LRNoDate"].ToString();
+                        textChallanNo.Text = Database.myreader["ChallanNo"].ToString();
+                        textMRNo.Text = Database.myreader["Mrno"].ToString();
+                        textOther.Text = Database.myreader["Other"].ToString();
+                        textRemarks.Text = Database.myreader["Remarks"].ToString();
+                        Compname = Database.myreader["CompanyName"].ToString();
+                        dateTimeChallan.Text = Database.myreader["ChallanDate"].ToString();
+                        Reportname = Database.myreader["ReportType"].ToString();
+                        textFrieght.Text = Database.myreader["Frieght"].ToString();
+                        textPkg.Text = Database.myreader["PkgFwd"].ToString();
+                        textOtherCharge.Text = Database.myreader["OtherChg"].ToString();
+                        textBillAmount.Text = Database.myreader["BillAmount"].ToString();
+
+                        comboCompanyName.Enabled = false;
+                        //comboTypeOfPO.Enabled = false;
+                        PONo = Database.myreader["PONo"].ToString();
+
+                        textInwardExcisePer.Text = Database.myreader["ExcisePerc"].ToString();
+                        textInwardEduCessPer.Text = Database.myreader["EduCessPerc"].ToString();
+                        textInwardHiEduPer.Text = Database.myreader["HiEduCessPerc"].ToString();
+
+                        textInwardVatPer.Text = Database.myreader["VatPerc"].ToString();
+                        textInwardAddVatPer.Text = Database.myreader["AddVatPerc"].ToString();
+
+                        textInwardExciseAmt.Text = Database.myreader["ExciseAmount"].ToString();
+                        textInwardEduCessAmt.Text = Database.myreader["EduCessAmount"].ToString();
+                        textInwardHiEduAmt.Text = Database.myreader["HiEduCessAmount"].ToString();
+
+                        textInwardVatAmt.Text = Database.myreader["VatAmount"].ToString();
+                        textInwardAddVatAmt.Text = Database.myreader["AddVatAmount"].ToString();
+
+                        comboInwardType.Text = Database.myreader["InwardVatType"].ToString();
+
+                        comboReportType.Text = Database.myreader["Expr2"].ToString();
+
+                        textDiscAmt.Text = Database.myreader["InwardDiscAmt"].ToString();
+                        textDisc1Amt.Text = Database.myreader["DiscAmt1"].ToString();
+
+                        //textDiscAmt.Text = Database.myreader["DiscAmt"].ToString();
+                        //textDisc1Amt.Text = Database.myreader["DiscAmt1"].ToString();
+                        textInsuranceAmount.Text = Database.myreader["InsuranceAmt"].ToString();
+                        textSpDutyName.Text = Database.myreader["SpDutyName"].ToString();
+                        textSpDutyAmount.Text = Database.myreader["SpDutyAmt"].ToString();
+
+                        textBatchNo.Text = Database.myreader["BatchNo"].ToString();
+                        textNote.Text = Database.myreader["Note"].ToString();
+
+                        dt.Rows.Add(dr);
+                    }
+                    Database.myreader.Close();
+                    dataGrid1.DataMember = "myDT";
+                    dataGrid1.DataSource = ds;
+                    Database.Closeconnection();
+                    comboCompanyName.Text = Compname;
+                    ApplySavedMRNGodown(textStoreInwards.Text); // MRN-GODOWN
+                    comboPartyName.Text = PartyName;
+                    comboReport.Text = Reportname;
+
+                    //  comboPONo.Text = PONo;
+                }
+            }
+            catch (Exception ex)
+            {
+                btnSave.Enabled = true;
+                btnUpdate.Enabled = false;
+                //IsUpdate = false;
+                ErrorMessageBox.Show(ex);
+            }
+        }
+
+
+
+        private void btnInit_Click(object sender, EventArgs e)
+        {
+            btnSave.Enabled = true;
+            //IsUpdate = false;
+            btnUpdate.Enabled = false;
+            comboCompanyName.Enabled = true;
+            comboTypeOfPO.Enabled = true;
+            textStoreInwards.Text = "";
+            ResetMRNGodownForNew(); // MRN-GODOWN
+            dt.Rows.Clear();
+            textNote.Text = "";
+            textExDuty.Text = "0";
+            textEduCess.Text = "0";
+            textHiEduCess.Text = "0";
+            textInsuranceAmount.Text = "0";
+
+            textInwardHiEduAmt.Text = "0";
+            textInwardHiEduPer.Text = "0";
+            textInwardEduCessPer.Text = "0";
+            textInwardEduCessAmt.Text = "0";
+            textInwardExciseAmt.Text = "0";
+            textInwardExcisePer.Text = "0";
+            textVat.Text = "0";
+            textAddVat.Text = "0";
+            textInwardVatAmt.Text = "0";
+            textInwardVatPer.Text = "0";
+
+            textInwardAddVatAmt.Text = "0";
+            textInwardAddVatPer.Text = "0";
+            textDiscAmt.Text = "0";
+            textDisc1Amt.Text = "0";
+            textBillAmount.Text = "0";
+            textFrieght.Text = "0";
+            textPkg.Text = "0";
+        }
+
+        private void btnCancel_Click(object sender, EventArgs e)
+        {
+            this.Close();
+        }
+
+
+
+        private void button2_Click(object sender, EventArgs e)
+        {
+            TabClass.OpenForm(new frmPrintStoreInwards(textStoreInwards.Text));
+        }
+
+        private void toolStripButton1_Click(object sender, EventArgs e)
+        {
+            TabClass.OpenForm(new frmPrintStoreInwards(textStoreInwards.Text));
+        }
+
+        private void toolStripButton2_Click(object sender, EventArgs e)
+        {
+            TabClass.OpenForm(new frmPrintMRN(textMRNo.Text));
+        }
+
+        private void dataGrid1_Navigate(object sender, NavigateEventArgs ne)
+        {
+
+        }
+
+        private void button2_Click_1(object sender, EventArgs e)
+        {
+            try
+            {
+                Cursor = Cursors.WaitCursor;
+                comboPartyName.Items.Clear();
+                if (Database.OpenConnection(Utility.MaterialConnectionString))
+                {
+                    string strsql = ("select firmname from Vendor where isnull(IsClosed,0)=0  order by firmname");
+                    mmCommonFunction.Loadcombo(comboPartyName, strsql, Utility.MaterialConnectionString);
+                    Database.Closeconnection();
+                }
+                DesignTableStyle();
+            }
+            catch (Exception ex)
+            {
+                ErrorMessageBox.Show(ex);
+            }
+            finally
+            {
+                Cursor = Cursors.Arrow;
+            }
+        }
+
+        private void toolStrip1_ItemClicked(object sender, ToolStripItemClickedEventArgs e)
+        {
+
+        }
+
+        private void button3_Click(object sender, EventArgs e)
+        {
+            TabClass.OpenForm(new frmPrintPurchaseOrder());
+        }
+
+        private void comboCompanyName_SelectedIndexChanged(object sender, EventArgs e)
+        {
+            LoadMRNGodownList(); // MRN-GODOWN
+            //comboPartyName.Items.Clear();
+            //comboPartyName.Text = "";
+            mmCommonFunction.LoadVendorUnlock(comboPartyName, comboCompanyName.Text, dateTimePicker1.Value);
+            if (Database.OpenConnection(Utility.MaterialConnectionString))
+            {
+                Database.myreader = Database.GetExecuteReaderCommand("select * from PurchaseCategory where Category = '" + comboReport.Text + "'");
+                if (Database.myreader.Read())
+                    Prefix = Database.myreader[2].ToString();
+                Database.myreader.Close();
+                Database.Closeconnection();
+            }
+
+            dt.Rows.Clear();
+            if (comboTypeOfPO.SelectedIndex == 0)
+            {
+                if (Database.OpenConnection(Utility.MaterialConnectionString))
+                {
+                    Database.myreader = Database.GetExecuteReaderCommand("select PurchaseCode from  PurchasePayment where TypeOfPO = '" + comboTypeOfPO.Text
+                                     + "' and Companyname = '" + comboCompanyName.Text + "'");
+                    while (Database.myreader.Read())
+                        checkedListBox1.Items.Add(Database.myreader["PurchaseCode"].ToString());
+                    Database.myreader.Close();
+                    Database.Closeconnection();
+                }
+            }
+            else
+            {
+                if (Database.OpenConnection(Utility.MaterialConnectionString))
+                {
+                    Database.myreader = Database.GetExecuteReaderCommand("select PurchaseCode from  PurchasePayment where TypeOfPO = '" + comboTypeOfPO.Text
+                                    + "' and Companyname = '" + comboCompanyName.Text
+                                    + "' and PurchaseCode like '%" + Prefix + "/%'");
+                    while (Database.myreader.Read())
+                        checkedListBox1.Items.Add(Database.myreader["PurchaseCode"].ToString());
+                    Database.myreader.Close();
+                    Database.Closeconnection();
+                }
+            }
+        }
+
+
+        private bool SetupListView(DataSet dataToShow)
+        {
+            try
+            {
+                lvTextFile.Columns.Clear();
+                lvTextFile.View = View.Details;
+                lvTextFile.FullRowSelect = true;
+                lvTextFile.GridLines = true;
+                lvTextFile.MultiSelect = false;
+
+                foreach (DataColumn textColumn in dataToShow.Tables[0].Columns)
+                {
+                    ColumnHeader header = new ColumnHeader();
+                    header.Text = textColumn.Caption;
+                    lvTextFile.Columns.Add(header);
+                }
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private bool ShowDataInListView(DataSet dataToShow, out string errorInfo)
+        {
+            errorInfo = String.Empty;
+            try
+            {
+                lvTextFile.Items.Clear();
+                foreach (DataRow textRow in dataToShow.Tables[0].Rows)
+                {
+                    ListViewItem li = new ListViewItem(textRow[0].ToString());
+                    for (int i = 1; i < dataToShow.Tables[0].Columns.Count; i++)
+                    {
+                        li.SubItems.Add(textRow[i].ToString());
+                    }
+                    lvTextFile.Items.Add(li);
+                }
+
+                return true;
+            }
+            catch (Exception ex_show_data)
+            {
+                errorInfo = ex_show_data.Message;
+                return false;
+            }
+        }
+
+
+        private void comboItemName_KeyUp(object sender, KeyEventArgs e)
+        {
+            try
+            {
+                lvTextFile.Clear();
+                string ItemName = comboItemName.Text;
+                if (ItemName.Contains("'"))
+                    ItemName = ItemName.Replace("'", "''");
+                if (Database.OpenConnection_Adapter(Utility.MaterialConnectionString))
+                {
+                    Database.myadapter = Database.GetAdapterCommand("select itemname from itemcodes where itemname like '%"
+                         + ItemName + "%' order by itemname");
+                    DataSet dataset1 = new DataSet();
+                    Database.myadapter.Fill(dataset1, "itemcodes");
+                    SetupListView(dataset1);
+
+                    for (int i = 0; i < lvTextFile.Columns.Count; i++)
+                        lvTextFile.Columns[i].Width = 250;
+
+                    string errorInfo = String.Empty;
+                    //show data in list view:
+                    if (!ShowDataInListView(dataset1, out errorInfo))
+                    {
+                        MessageBox.Show("Failed to display text file (listview) :\n" + errorInfo,
+                            "Load Text File");
+                        return;
+                    }
+                }
+                lvTextFile.Visible = true;
+            }
+            catch (Exception ex)
+            {
+                ErrorMessageBox.Show(ex);
+            }
+
+        }
+
+        private void comboItemName_Leave(object sender, EventArgs e)
+        {
+            lvTextFile.Visible = false;
+        }
+
+        private void lvTextFile_SelectedIndexChanged(object sender, EventArgs e)
+        {
+            comboItemName.Text = lvTextFile.FocusedItem.SubItems[0].Text;
+        }
+
+        private void textStoreInwards_TextChanged(object sender, EventArgs e)
+        {
+
+        }
+
+        private void comboInwardTypeAmt_SelectedIndexChanged(object sender, EventArgs e)
+        {
+            comboInwardType.SelectedIndex = comboInwardTypeAmt.SelectedIndex;
+        }
+
+        private void comboInwardType_SelectedIndexChanged(object sender, EventArgs e)
+        {
+            comboInwardTypeAmt.SelectedIndex = comboInwardType.SelectedIndex;
+        }
+
+        private void checkedListBox1_RightToLeftChanged(object sender, EventArgs e)
+        {
+
+        }
+
+        private void checkedListBox1_SelectedIndexChanged(object sender, EventArgs e)
+        {
+            try
+            {
+                int count = 0;
+                if (Database.OpenConnection(Utility.MaterialConnectionString))
+                {
+                    string firmname = "";
+
+                    if (btnUpdate.Enabled == true)
+                    {
+                        dt.Rows.Clear();
+                        ArrItemCode.Clear();
+                        ArrRate.Clear();
+
+                        Database.myreader = Database.GetExecuteReaderCommand("select * from Vw_StoreInwards where SrNo = '"
+                                  + textStoreInwards.Text + "'");
+                        while (Database.myreader.Read())
+                        {
+
+                            DataRow dr;
+                            dr = dt.NewRow();
+                            dr[0] = "True";
+                            dr[2] = Database.myreader["ItemName"].ToString();
+                            dr[1] = Database.myreader["ItemCode"].ToString();
+                            dr[4] = Database.myreader["Unit"].ToString();
+                            dr[3] = Database.myreader["OrderQty"].ToString();
+                            dr[5] = Database.myreader["PendingQty"].ToString();
+                            dr[6] = Database.myreader["ChallanQty"].ToString();
+                            dr[7] = Database.myreader["RecdQty"].ToString();
+                            dr[8] = Database.myreader["AcceptedQty"].ToString();
+                            dr[9] = Database.myreader["Purpose"].ToString();
+                            dr[10] = Database.myreader["Expr1"].ToString();
+                            dr[12] = Database.myreader["Rate"].ToString();
+                            dr[13] = Database.myreader["IndentSubcode"].ToString();
+                            dr[15] = Database.myreader["Advlicenseno"].ToString();
+                            dr[16] = Database.myreader["Qtypcs"].ToString();
+
+                            dr[17] = Database.myreader["CGSTPer"].ToString();
+                            dr[18] = Database.myreader["CGSTAmount"].ToString();
+                            dr[19] = Database.myreader["SGSTPer"].ToString();
+                            dr[20] = Database.myreader["SGSTAmount"].ToString();
+                            dr[21] = Database.myreader["IGSTPer"].ToString();
+                            dr[22] = Database.myreader["IGSTAmount"].ToString();
+                            dr[23] = Database.myreader["NetWT"].ToString();
+                            ArrRate.Add(Database.myreader["Rate"].ToString());
+                            dt.Rows.Add(dr);
+                            count = count + 1;
+                            ArrItemCode.Add(Database.myreader["IndentSubcode"].ToString());
+                            //  textIndentNo.Text = Database.myreader["Expr1"].ToString();
+                        }
+                        dataGrid1.DataMember = "myDT";
+                        dataGrid1.DataSource = ds;
+                        Database.myreader.Close();
+                        TotalItemCount = count;
+                        Database.Closeconnection();
+
+                    }
+                    else
+                    {
+                        ArrayList ArrPurchasecode = new ArrayList();
+                        for (int i = 0; i < checkedListBox1.CheckedItems.Count; i++)
+                            ArrPurchasecode.Add(checkedListBox1.Items[i].ToString());
+
+                        dt.Rows.Clear();
+                        ArrItemCode.Clear();
+                        ArrRate.Clear();
+
+
+                        for (int i = 0; i < ArrPurchasecode.Count; i++)
+                        {
+                            Database.myreader = Database.GetExecuteReaderCommand("select *,Rate,Firmname,finalquotation.unit as POUnit from Vw_store inner join finalquotation on vw_store.code = finalquotation.subcode and " +
+                                                           "finalquotation.purchasecode ='" + ArrPurchasecode[i].ToString()
+                                                           + "' and vw_store.companyName ='" + comboCompanyName.Text + "'");
+
+                            while (Database.myreader.Read())
+                            {
+
+                                DataRow dr;
+                                dr = dt.NewRow();
+                                dr[0] = 0;
+                                dr[1] = Database.myreader["ItemCode"].ToString();
+                                dr[2] = Database.myreader["ItemDesc"].ToString();
+                                dr[4] = Database.myreader["Unit"].ToString();
+                                dr[3] = Database.myreader["Qty"].ToString();
+                                dr[5] = Database.myreader["PendingQty"].ToString();
+                                dr[6] = "";
+                                dr[7] = "";
+                                dr[8] = "";
+                                dr[9] = "";
+                                dr[10] = "";
+                                dr[11] = Database.myreader["POunit"].ToString();
+                                ArrRate.Add(Database.myreader["Rate"].ToString());
+                                dr[12] = Database.myreader["Rate"].ToString();
+                                dr[13] = Database.myreader["code"].ToString();
+
+                                dr[17] = Database.myreader["CGSTPer"].ToString();
+                                dr[18] = Database.myreader["CGSTAmount"].ToString();
+                                dr[19] = Database.myreader["SGSTPer"].ToString();
+                                dr[20] = Database.myreader["SGSTAmount"].ToString();
+                                dr[21] = Database.myreader["IGSTPer"].ToString();
+                                dr[22] = Database.myreader["IGSTAmount"].ToString();
+                                dr[23] = Database.myreader["Netwt"].ToString();
+                                dt.Rows.Add(dr);
+                                count = count + 1;
+                                ArrItemCode.Add(Database.myreader["code"].ToString());
+                                firmname = Database.myreader["FirmName"].ToString();
+                            }
+
+                            dataGrid1.DataMember = "myDT";
+                            dataGrid1.DataSource = ds;
+                            Database.myreader.Close();
+                            Database.myreader = Database.GetExecuteReaderCommand("select * from purchasepayment where purchasecode = '"
+                                + ArrPurchasecode[i].ToString() + "'");
+                            if (Database.myreader.Read())
+                            {
+                                textExDuty.Text = Database.myreader["exciseper"].ToString();
+                                textVat.Text = Database.myreader["VatPer"].ToString();
+                                textEduCess.Text = Database.myreader["EduCessPer"].ToString();
+                                textHiEduCess.Text = Database.myreader["HiEduCessPer"].ToString();
+                                textAddVat.Text = Database.myreader["AddVatPer"].ToString();
+                                comboTaxType.Text = Database.myreader["VatType"].ToString();
+
+                            }
+                            Database.myreader.Close();
+                            TotalItemCount = count;
+                        }
+                        Database.Closeconnection();
+                        comboPartyName.Text = firmname;
+
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                ErrorMessageBox.Show(ex);
+            }
+
+        }
+
+        private void button4_Click(object sender, EventArgs e)
+        {
+
+        }
+
+        private string GenerateMRNNo(string category, string subcategory, string companyname,
+            ref int categoryseriesno, ref string series)
+        {
+            string MRNo = "";
+
+            Database.myreader = Database.GetExecuteReaderCommand("Select series from categorymaster  where category = '"
+             + comboCategory.Text + "' and subcategory = '" + comboSubCategory.Text + "'");
+            if (Database.myreader.Read())
+                series = Database.myreader[0].ToString();
+            Database.myreader.Close();
+            if (series.Length == 0)
+            {
+                MRNo = "";
+                return MRNo;
+            }
+            Database.myreader = Database.GetExecuteReaderCommand("Select categoryseriesno from storeinwardspayment where category = '"
+             + comboCategory.Text + "' and subcategory = '" + comboSubCategory.Text + "' and companyname = '"
+             + comboCompanyName.Text + "' and yr = '" + comboYear.Text + "' order by categoryseriesno desc");
+            if (Database.myreader.Read())
+                categoryseriesno = Convert.ToInt32(Database.myreader[0].ToString());
+            Database.myreader.Close();
+
+            categoryseriesno = categoryseriesno + 1;
+            MRNo = series + " " + categoryseriesno.ToString();
+
+            return MRNo;
+        }
+        private bool IsNumeric(string chkNumeric)
+        {
+            double intOutVal;
+            bool isValidNumeric = false;
+            isValidNumeric = double.TryParse(chkNumeric, out intOutVal);
+            return isValidNumeric;
+        }
+        private void btnSave_Click_1(object sender, EventArgs e)
+        {
+            ArmRollPass("save");
+            #region Check yr
+            if (Database.OpenConnection(Utility.MaterialConnectionString))
+            {
+                int intRec = Convert.ToInt32(Database.GetExecuteNonQueryCommand_retrun("Select Count(*) from yearMaster where yr='" + comboYear.Text + "'"));
+                if (intRec == 0)
+                {
+                    comboYear.Text = "";
+                    comboYear.Text = frmDefaultVale.Year;
+                    MessageBox.Show("Please Check Year");
+                    return;
+                }
+            }
+            #endregion
+            #region Check for Approval Of PO 13.06.2020
+            for (int i = 0; i < checkedListBox1.CheckedItems.Count; i++)
+            {
+                string pono = checkedListBox1.CheckedItems[i].ToString();
+                int rec = Convert.ToInt32(Database.GetExecuteNonQueryCommand_retrun("Select count(*) from PurchasePayment where PoSignal='#' and PurchaseCode='" + pono + "'"));
+                if (rec > 0)
+                {
+                    MessageBox.Show("PO : " + pono + " is not approved");
+                    return;
+                }
+            }
+            #endregion
+            #region Bill date lock as per Voucher Type Lock In Accounts.14.09.2020 Remove check as required to allow entry in Bill Date
+            //if (!Utility.CheckAccountVoucherDateFreeze(dateTimeBill.Value, comboCompanyName.Text, "Purchase"))
+            //{
+            //    MessageBox.Show("This Bill date freezed");
+            //    dateTimeBill.Focus();
+            //    return;
+            //}
+            #endregion
+            if (!mmCommonFunction.IsMSMEValidate(comboPartyName.Text))
+            {
+                MessageBox.Show("Please Update MSME Option in Vendor Master");
+                return;
+            }
+            #region Check for HSnCode
+            for (int i = 0; i < TotalItemCount; i++)
+            {
+                if (dataGrid1[i, 0].ToString() == "True")
+                {
+                    #region check with HSN and Netwt 27.09.2021
+                    using (System.Data.SqlClient.SqlConnection con = new System.Data.SqlClient.SqlConnection(Utility.MaterialConnectionString))
+                    {
+                        con.Open();
+                        string str = "select isNull(hsncode,''),deptt from item where itemcode = '" +
+                       dataGrid1[i, 2].ToString() + "' and companyname ='" + comboCompanyName.Text + "'";
+
+                        System.Data.SqlClient.SqlCommand command = new System.Data.SqlClient.SqlCommand(str, con);
+                        System.Data.SqlClient.SqlDataReader reader = command.ExecuteReader();
+                        if (reader.Read())
+                        {
+                            string st = Convert.ToString(reader[0]);
+                            double Netwt = Utility.SafeConvertToDouble(dataGrid1[i, 23]);
+
+                            if (st.Length == 0)
+                            {
+                                MessageBox.Show("Please mention HSN Code in Item :-" + dataGrid1[i, 1].ToString());
+                                return;
+                            }
+                            if (st != dataGrid1[i, 24].ToString())
+                            {
+                                ds.Tables["myDT"].Rows[i]["hsncode"] = st;
+                            }
+                            if (Netwt == 0)
+                            {
+                                string deptt = Convert.ToString(reader[1]).ToLower();
+                                if (deptt == "rm" || deptt == "SF" || deptt == "FG" || deptt == "RM Consumables")
+                                {
+                                    MessageBox.Show("Please Enter Netwt for Selected Item");
+                                    return;
+                                }
+
+                            }
+                        }
+                    }
+                    #endregion
+                    //string st = Convert.ToString(Database.GetExecuteNonQueryCommand_retrun("select isNull(hsncode,'') from item where itemcode = '" +
+                    //    dataGrid1[i, 2].ToString() + "' and companyname ='" + comboCompanyName.Text + "'"));
+                    //if (st.Length == 0)
+                    //{
+                    //    MessageBox.Show("Please mention HSN Code in Item :-" + dataGrid1[i, 1].ToString());
+                    //    return;
+                    //}
+                    //else
+                    //{
+                    //    if (st != dataGrid1[i, 24].ToString())
+                    //    {
+                    //        ds.Tables["myDT"].Rows[i]["hsncode"] = st;
+                    //    }
+                    //}
+                }
+            }
+            #endregion
+
+            bool isAllow = false;
+            int VenCnt = mmCommonFunction.VendorLedgerName(comboPartyName.Text, comboCompanyName.Text, dateTimePicker1.Value);
+            if (VenCnt == 0)
+            {
+                MessageBox.Show("No Account Ledger Found for this Vendor.\nPlease Ask Account Dept to create Ledger for this Vendor");
+                return;
+            }
+
+            if (textBoxExice.Text == "Yes")
+            {
+                if ((textInwardExciseAmt.Text == "") || (textInwardExciseAmt.Text == "0"))
+                {
+                    MessageBox.Show("Please Enter Proper Excise Amount...");
+                    return;
+                }
+            }
+            #region 21.08.2020
+            if (Database.OpenConnection(Utility.MaterialConnectionString))
+            {
+                if (txt_G_Inw_No.Text.Length == 0)
+                {
+                    MessageBox.Show("Please Enter Gate Inward No ");
+                    return;
+                }
+                int rec = Convert.ToInt32(Database.GetExecuteNonQueryCommand_retrun("Select Count(*) from StoreInwardsPayment where Gate_Inward_No='" + txt_G_Inw_No.Text
+                    + "' and CompanyName='" + comboCompanyName.Text + "' and sysdate between '" + AccountCommonFunction.StartYear(comboYear.Text, "Fromdate").ToString("yyyy-MM-dd")
+                    + "' and Getdate()"));
+                if (rec > 0)
+                {
+                    MessageBox.Show("Gate Inward No is already enterd for current financial year.");
+                    return;
+                }
+            }
+            #endregion
+            diff();
+
+            if (textBillAmount.Text != "0")
+            {
+                if (!IsDiff)
+                    MessageBox.Show("Negative Difference Amount Is not allowed.");
+                else
+                    isAllow = true;
+
+                if (TxtEwayNo.Text.Length == 0 && dateTimePicker1.Value >= Convert.ToDateTime("2018-02-01 00:00:00")) //&& Utility.SafeConvertToDouble(textBillAmount.Text) >= 50000 
+                {
+                    MessageBox.Show("Please Enter E-Way No");
+                    return;
+                }
+            }
+            else if (textBillAmount.Text == "0")
+            {
+                isAllow = true;
+            }
+            if (isAllow)
+            {
+                if (textSpDutyAmount.Text == "")
+                    textSpDutyAmount.Text = "0";
+                #region 14.09.2020 Remove check as required to allow entry in Bill Date
+                //if (dateTimeBill.Value >= dateTimePicker1.Value.AddDays(70) || dateTimeBill.Value <= dateTimePicker1.Value.AddDays(-70))
+                //{
+                //    MessageBox.Show("Pl fill proper bill date");
+                //    return;
+                //}
+                #endregion
+                if (textBillNo.Text.Length == 0)
+                {
+                    MessageBox.Show("Pl fill proper Bill No");
+                    return;
+                }
+                else if (textChallanNo.Text.Length == 0)
+                {
+                    MessageBox.Show("Pl fill proper Challan No");
+                    return;
+                }
+                else if (dateTimeChallan.Value >= dateTimePicker1.Value.AddDays(70) || dateTimeChallan.Value <= dateTimePicker1.Value.AddDays(-70))
+                {
+                    MessageBox.Show("Pl fill proper Challan date");
+                    return;
+                }
+                else if (textSpDutyName.Text == "" && Convert.ToDouble(textSpDutyAmount.Text) > 0)
+                {
+                    MessageBox.Show("Pl enter spceial duty name");
+                }
+                else if (IsNumeric(textRoundOff.Text) == false)
+                    MessageBox.Show("Please enter  proper Round Off amount");
+                else
+                {
+
+                    int x = 0;
+
+                    bool IsFault = false;
+                    bool ISAvailInDatabse = false;
+                    int StoreInwardsIndex = 0;
+                    double PendingQty = 0;
+                    int SelectItem = 0;
+                    bool IsAvail = false;
+                    bool IsVaildDate = false;
+                    bool IsFreezDate = false;
+                    bool isoverqty = false;
+                    DateTime LastDate = new DateTime();
+                    if (Database.OpenConnection(Utility.MaterialConnectionString))
+                    {
+                        //dbo.ufn_TrimLeadingCharacters(dbo.ufn_TrimTrailingCharacters(Rtrim(Ltrim(billno)),'.'),'0')
+                        Database.myreader = Database.GetExecuteReaderCommand("select * from storeinwardspayment where partyname = '"
+                            + comboPartyName.Text + "' and  (billno= '" + textBillNo.Text + "' and len(billno)>0) and yr = '" + comboYear.Text + "'");
+                        if (Database.myreader.Read())
+                        {
+                            MessageBox.Show("Bill No is already inwarded,Please mention anothere BillNo");
+                            IsAvail = true;
+                        }
+                        Database.myreader.Close();
+
+                        if (!IsAvail)
+                        {
+                            //dbo.ufn_TrimLeadingCharacters(dbo.ufn_TrimTrailingCharacters(Rtrim(Ltrim(challanno)),'.'),'0')
+                            Database.myreader = Database.GetExecuteReaderCommand("select * from storeinwardspayment where partyname = '"
+                                + comboPartyName.Text + "' and  (challanno= '" + textChallanNo.Text + "' and len(challanno)>0)");
+                            if (Database.myreader.Read())
+                            {
+                                MessageBox.Show("Challan No is already inwarded,Please mention anothere ChallanNo");
+                                IsAvail = true;
+                            }
+                            Database.myreader.Close();
+                        }
+                        DateTime FreezDate = new DateTime();
+                        Database.myreader = Database.GetExecuteReaderCommand("select sysdate from storeinwardspayment where companyname = '"
+                            + comboCompanyName.Text + "' and Yr='" + comboYear.Text + "' order by srno desc"); //11.04.2022 for allow previous year entry until dates are not freze after year change
+                        if (Database.myreader.Read())
+                            LastDate = (DateTime)Database.myreader[0];
+                        Database.myreader.Close();
+                        Database.myreader = Database.GetExecuteReaderCommand("select sysdate from freezemrn where companyname = '"
+                            + comboCompanyName.Text + "' order by sysdate desc");
+                        if (Database.myreader.Read())
+                            FreezDate = (DateTime)Database.myreader[0];
+                        Database.myreader.Close();
+
+                        if (LastDate > dateTimePicker1.Value)
+                            IsVaildDate = true;
+
+                        if (FreezDate > dateTimePicker1.Value)
+                            IsFreezDate = true;
+
+                        Database.Closeconnection();
+                    }
+                    if (textVehicalNo.Text == "")
+                        MessageBox.Show("Please enter Vehical No");
+                    else if (comboPartyName.Text == "")
+                        MessageBox.Show("Please enter Party Name");
+                    else if (textChallanNo.Text == "")
+                        MessageBox.Show("Please enter Challan No");
+                    else if (comboTransportName.Text == "")
+                        MessageBox.Show("Please Enter Transport Name");
+                    //else if (textMRNo.Text == "")
+                    //    MessageBox.Show("Please Enter MRNNo");
+                    else if (comboReportType.Text == "")
+                        MessageBox.Show("Please Enter value in Report Type");
+                    else if (comboCategory.Text == "")
+                        MessageBox.Show("Please Enter value in Category");
+                    else if (comboSubCategory.Text == "")
+                        MessageBox.Show("Please Enter value in subcategory");
+                    else if (textBillNo.Text == "")
+                        MessageBox.Show("Please Enter value in Bill No");
+                    else if (textBillofLadingNumber.Text == "")
+                        MessageBox.Show("Please Enter value in Bill of Lading Number");
+                    else if (textBillofEntryNumber.Text == "")
+                        MessageBox.Show("Please Enter value in Bill of Entry Number");
+                    else if (textFOBValue.Text == "")
+                        MessageBox.Show("Please Enter value in FOB Value");
+                    else if (textCIFValue.Text == "")
+                        MessageBox.Show("Please Enter value in CIF Value");
+                    else if (comboDeptt.Text == "")
+                        MessageBox.Show("Please Enter Deptt Name");
+                        if (comboMRNGodown == null || comboMRNGodown.Text.Trim().Length == 0)
+                        {
+                            MessageBox.Show("Please select godown"); // MRN-GODOWN
+                            return;
+                        }
+                    else
+                        if (IsVaildDate)
+                            MessageBox.Show("Date should be greater than last entered Inward(MRN) Date " + LastDate + "");
+                        else if (IsFreezDate)
+                            MessageBox.Show("Date is already freezed Select another one");
+                        else
+                        {
+                            //    if (IsAllCkeck)
+                            {
+                                try
+                                {
+                                    string value = "";
+                                    string BLDate = "";
+                                    if (dateBLDate.Checked)
+                                        BLDate = dateBLDate.Value.ToShortDateString();
+                                    else
+                                        BLDate = "";
+                                    if (Database.OpenConnection(Utility.MaterialConnectionString))
+                                    {
+                                        Database.myreader = Database.GetExecuteReaderCommand("select srno from StoreInwardspayment where companyname = '"
+                                         + comboCompanyName.Text + "' and yr = '" + comboYear.Text + "' order by SrNo desc");
+                                        if (Database.myreader.Read())
+                                        {
+                                            Prefix = Database.myreader["SrNo"].ToString();
+                                            ISAvailInDatabse = true;
+                                        }
+                                        Database.myreader.Close();
+                                        Database.myreader = Database.GetExecuteReaderCommand("select SIIndex from StoreInwards order by Siindex desc");
+                                        if (Database.myreader.Read())
+                                            StoreInwardsIndex = Convert.ToInt32(Database.myreader["SIIndex"].ToString());
+                                        Database.myreader.Close();
+                                        Database.myreader = Database.GetExecuteReaderCommand("select IndentCode from FactoryInfo where Name ='"
+                                           + comboCompanyName.Text + "'");
+                                        if (Database.myreader.Read())
+                                            value = Database.myreader[0].ToString();
+                                        Database.myreader.Close();
+                                        Database.Closeconnection();
+                                    }
+
+                                    if (ISAvailInDatabse)
+                                    {
+                                        Prefix = Prefix.Substring(Prefix.LastIndexOf("/") + 1);
+                                        Utility.IncreaseValueByone(ref Prefix);
+                                        Prefix = value + "/" + comboYear.Text + "/" + Prefix;
+                                    }
+                                    else
+                                        Prefix = value + "/" + comboYear.Text + "/" + "SII00001";
+
+                                    StoreInwardsIndex = StoreInwardsIndex + 1;
+                                    ///////////////////////////////////
+
+
+                                    for (int i = 0; i < TotalItemCount; i++)
+                                    {
+                                        if (dataGrid1[i, 0].ToString() == "True")
+                                        {
+                                            PendingQty = Convert.ToDouble(dataGrid1[i, 5]) - Convert.ToDouble(dataGrid1[i, 8].ToString()); //Pendingqty- Acceptedqty
+
+
+                                            #region Check with Item's Tolerance variable for Tolerance limit check by raj 17-12-2019
+                                            double dblTolerance = 0;// mmCommonFunction.ItemTolerance(dataGrid1[i, 2].ToString(), comboCompanyName.Text);
+                                            //check tolerance in Selected PO 19-03-2020
+                                            if (Database.OpenConnection(Utility.MaterialConnectionString))
+                                            {
+                                                dblTolerance = Utility.SafeConvertToDouble(Database.GetExecuteNonQueryCommand_retrun("Select isnull(Tolerance,0) from MaterialProcessing.dbo.PurchaseInvoiceItem " +
+                                                    " where OrderNo='" + dataGrid1[i, 14].ToString() + "' and itemcode='" + dataGrid1[i, 2].ToString() + "'"));
+
+                                                if (dblTolerance == 0)
+                                                    dblTolerance = mmCommonFunction.ItemTolerance(dataGrid1[i, 2].ToString(), comboCompanyName.Text);
+
+
+                                                dblTolerance = Math.Round(dblTolerance / 100, 3);
+                                                if (Convert.ToDouble(dataGrid1[i, 8].ToString()) >
+                                                    (Convert.ToDouble(dataGrid1[i, 5]) + (dblTolerance * Convert.ToDouble(dataGrid1[i, 4]))))
+                                                {
+                                                    isoverqty = true;
+                                                    break;
+                                                }
+                                            }
+                                            //End by raj 19-03-2020
+                                            #endregion
+
+                                            //#region Check with Item's Tolerance variable for Tolerance limit check by raj 17-12-2019
+                                            //double dblTolerance = mmCommonFunction.ItemTolerance(dataGrid1[i, 2].ToString(), comboCompanyName.Text);
+                                            //if (Convert.ToDouble(dataGrid1[i, 8].ToString()) >
+                                            //    (Convert.ToDouble(dataGrid1[i, 5]) + (dblTolerance * Convert.ToDouble(dataGrid1[i, 4]))))
+                                            //{
+                                            //    isoverqty = true;
+                                            //}
+                                            //#endregion
+                                            ////if (Convert.ToDouble(dataGrid1[i, 8].ToString()) > (Convert.ToDouble(dataGrid1[i, 5]) + (.1 * Convert.ToDouble(dataGrid1[i, 4]))))
+                                            //if (Convert.ToDouble(dataGrid1[i, 8].ToString()) > (Convert.ToDouble(dataGrid1[i, 5])))
+                                            //{
+                                            //    isoverqty = true;
+                                            //}
+                                            SelectItem += 1;
+                                        }
+                                    }
+                                    if (isoverqty)
+                                    {
+                                        MessageBox.Show("Accepted Qty is more than Pending Qty");
+                                    }
+                                    else
+                                    {
+
+                                        if (SelectItem <= 0 && !IsFault)
+                                            MessageBox.Show("Please select at Least One Item");
+                                        else
+                                        {
+                                            if (!IsFault)
+                                            {
+                                                DialogResult drs = MessageBox.Show("Do u really want to Inwards Store Entry " + Prefix, "Store Inwards",
+                                                                                    MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                                                if (drs.CompareTo(DialogResult.Yes) == 0)
+                                                {
+
+                                                    ArrayList ArrPurchasecode = new ArrayList();
+                                                    for (int i = 0; i < checkedListBox1.CheckedItems.Count; i++)
+                                                        ArrPurchasecode.Add(checkedListBox1.Items[i].ToString());
+
+                                                    if (Database.OpenConnection(Utility.MaterialConnectionString))
+                                                    {
+                                                        int seriesno = 0;
+                                                        string series = "";
+                                                        string MRNo = GenerateMRNNo(comboCategory.Text, comboSubCategory.Text, comboCompanyName.Text
+                                                            , ref seriesno, ref series);
+
+                                                        if (MRNo.Length == 0)
+                                                        {
+                                                            MessageBox.Show("MRN No is not generated for Category : [" + comboCategory.Text + "] and Subcategory :]" + comboSubCategory.Text + "]. \nPlease Check with Your ERP Department for this.");
+                                                            return;
+                                                        }
+
+                                                        textMRNo.Text = MRNo;
+                                                        string CombinePONo = "";
+                                                        for (int i = 0; i < checkedListBox1.CheckedItems.Count; i++)
+                                                            CombinePONo = CombinePONo + checkedListBox1.Items[i].ToString();
+
+                                                        Database.BeginTransaction();
+
+                                                        string TaxInvoice = "no";
+                                                        string FormToIssue = "no";
+                                                        string TypeofForm = "";
+                                                        string FormNo = "";
+                                                        string dateForm = "";
+                                                        if (checkTaxInvoice.Checked)
+                                                            TaxInvoice = "yes";
+                                                        if (checkFormToIssue.Checked)
+                                                        {
+                                                            FormToIssue = "yes";
+                                                            TypeofForm = comboTypeofForm.Text;
+                                                            FormNo = textFormNo.Text;
+                                                            dateForm = dateTimeForm.Value.ToShortDateString();
+                                                        }
+                                                        Database.GetExecuteNonQueryCommand("insert into storeinwardspayment (SrNo,PONo ,PartyName ,Deptt ,sysdate ,DorofBill ,VehicalNo ,BillNo ,TransportName ,LRNoDate ,ChallanNo ,MRNo ,Other ,Remarks ,CompanyName ,LoginName ,Yr ,ChallanDate ,Frieght ,PkgFwd ,OtherChg ,BillAMount ,SupplierName ,ExcisePerc ,EduCessPerc ,HiEduCessPerc ,VatPerc ,AddVatPerc ,ExciseAmount ,EduCessAmount ,HiEduCessAmount ,VatAmount ,AddVatAmount ,InwardVatType ,ReportType ,DiscAmt ,DiscAmt1 ,InsuranceAmt ,SpDutyName ,SpDutyAmt ,CombinePONo ,IndentNo ,Note ,BatchNo ,Cancel ,CourierDate ,SendTo ,BillDate ,TaxInvoice ,FormToIssue ,TypeofForm ,FormNo ,FormDate ,Cenvat ,Category ,SubCategory ,Categoryseries ,categorySeriesNo ,Billofladingnumber ,BillofEntryNumber,FOBValue,CIFValue,additionalduty,servicetax,purchaseledger,purchasetype,ExpenseHead,PaymentTerms,BLdate,RoundOff,Gate_Inward_No,Gate_Inward_Date,EWayNo,EWayDt,TDSAmt,GodownName) values('"
+                                                                + Prefix + "','" + CombinePONo + "','" + comboPartyName.Text.Trim() +
+                                                                "','" + comboDeptt.Text + "','" + dateTimePicker1.Value.ToString("yyyy-MM-dd")
+                                                                + "','" + textDorOfBill.Text + "','" + textVehicalNo.Text
+                                                                + "','" + textBillNo.Text + "','" + comboTransportName.Text
+                                                                + "','" + textLRNoDate.Text + "','" + textChallanNo.Text
+                                                                + "','" + textMRNo.Text + "','" + textOther.Text
+                                                                + "','" + textRemarks.Text + "','" + comboCompanyName.Text
+                                                                + "','" + FrmMain.UserName + "','" + comboYear.Text
+                                                                + "','" + dateTimeChallan.Value.ToString("yyyy-MM-dd") + "'," + textFrieght.Text
+                                                                + "," + textPkg.Text + "," + textOtherCharge.Text
+                                                                + "," + textBillAmount.Text + ",'" + comboPartyName.Text.Trim()
+                                                                + "'," + textInwardExcisePer.Text + "," + textInwardEduCessPer.Text
+                                                                + "," + textInwardHiEduPer.Text + "," + textInwardVatPer.Text
+                                                                + "," + textInwardAddVatPer.Text + "," + textInwardExciseAmt.Text
+                                                                + "," + textInwardEduCessAmt.Text + "," + textInwardHiEduAmt.Text
+                                                                + "," + textInwardVatAmt.Text + "," + textInwardAddVatAmt.Text
+                                                                + ",'" + comboInwardType.Text + "','" + comboReportType.Text
+                                                                + "'," + textDiscAmt.Text + "," + textDisc1Amt.Text
+                                                                + "," + textInsuranceAmount.Text + ",'" + textSpDutyName.Text
+                                                                + "'," + textSpDutyAmount.Text + ",'" + CombinePONo + "','','" + textNote.Text
+                                                                + "','" + textBatchNo.Text + "','','','','" + dateTimeBill.Value.ToString("yyyy-MM-dd")
+                                                                + "','" + TaxInvoice + "','" + FormToIssue + "','" + TypeofForm
+                                                                + "','" + FormNo + "','" + dateForm + "','','" + comboCategory.Text
+                                                                + "','" + comboSubCategory.Text + "','" + series
+                                                                + "'," + seriesno
+                                                                + ",'" + textBillofLadingNumber.Text
+                                                                + "','" + textBillofEntryNumber.Text
+                                                                + "','" + textFOBValue.Text
+                                                                + "','" + textCIFValue.Text + "'," + textAdditionalDuty.Text
+                                                                + "," + textServiceTax.Text
+                                                                + ",'','','" + comboExpenseHead.Text + "','" + comboPaymentTerms.Text
+                                                                + "','" + BLDate + "'," + textRoundOff.Text + ",'" + txt_G_Inw_No.Text
+                                                                + "','" + dtp_G_Inw_Date.Value + "','" + TxtEwayNo.Text + "','" + dtpEway.Value + "',"
+                                                                + Utility.SafeConvertToDouble(txtTDS.Text) + ",'" + MRNGodownSql() + "')"); // MRN-GODOWN
+                                                        Database.GetExecuteNonQueryCommand("update storeinwardspayment set BLDate = Null where srno = '"
+                                                               + Prefix + "' and BLdate = '01/01/1900' ");
+
+                                                    }
+                                                    for (int i = 0; i < TotalItemCount; i++)
+                                                    {
+                                                        if (dataGrid1[i, 0].ToString() == "True")
+                                                        {
+                                                            string PurchaseCodeNo = "";
+                                                            double DiscPer = 0;
+                                                            double ExcisePer = 0;
+                                                            double VatPer = 0;
+                                                            double TotalRates = 0;
+                                                            double DiscAmt = 0;
+                                                            ArrayList ArrDiscAmt = new ArrayList();
+                                                            for (int j = 0; j < TotalItemCount; j++)
+                                                            {
+                                                                DiscAmt = 0;
+                                                                if (dataGrid1[j, 0].ToString() == "True")
+                                                                {
+                                                                    //Database.myreader = Database.GetExecuteReaderCommand("select orderno from vw_purchaseinvoice where  Itemcode = '"
+                                                                    //        + dataGrid1[j, 2].ToString() + "'");
+                                                                    //if (Database.myreader.Read())
+                                                                    //    PurchaseCodeNo = Database.myreader[0].ToString();
+                                                                    //Database.myreader.Close();
+                                                                    PurchaseCodeNo = dataGrid1[i, 14].ToString();
+
+                                                                    //Database.myreader = Database.GetExecuteReaderCommand("select Discount from Vw_PurchaseOrder where Purchasecode = '"
+                                                                    //      + dataGrid1[i, 14].ToString() + "' and Itemcode = '" + dataGrid1[j, 2].ToString() + "'");
+                                                                    //if (Database.myreader.Read())
+                                                                    //    DiscPer = Convert.ToDouble(Database.myreader[0].ToString());
+                                                                    //Database.myreader.Close();
+
+                                                                    if (DiscPer > 0)
+                                                                        DiscAmt = ((Convert.ToDouble(ArrRate[j]) * DiscPer) / 100);
+                                                                    TotalRates += (Convert.ToDouble(ArrRate[j]) - DiscAmt) * Convert.ToDouble(dataGrid1[j, 8].ToString());
+                                                                }
+
+                                                                ArrDiscAmt.Add(DiscAmt.ToString());
+
+                                                            }
+
+
+                                                            double TotalRate = Convert.ToDouble(ArrRate[i]);
+                                                            //DiscAmt = 0;
+                                                            double ExciseAmt = 0;
+                                                            double VatAmt = 0;
+
+                                                            double BillAmount = Convert.ToDouble(textBillAmount.Text);
+                                                            BillAmount = BillAmount - Convert.ToDouble(textInwardExciseAmt.Text)
+                                                                 - Convert.ToDouble(textInwardEduCessAmt.Text)
+                                                                 - Convert.ToDouble(textInwardHiEduAmt.Text)
+                                                                 - Convert.ToDouble(textAdditionalDuty.Text);
+
+                                                            string ReturnApplicable = "";
+                                                            string CSTReturnApplicable = "";
+                                                            Database.myreader = Database.GetExecuteReaderCommand("select returnapplicable,cstreturnapplicable from factoryinfo where name = '"
+                                                             + comboCompanyName.Text + "'");
+                                                            if (Database.myreader.Read())
+                                                            {
+                                                                ReturnApplicable = Database.myreader[0].ToString();
+                                                                CSTReturnApplicable = Database.myreader[1].ToString();
+                                                            }
+                                                            Database.myreader.Close();
+
+                                                            if (ReturnApplicable == "VAT" && ReturnApplicable == comboInwardTypeAmt.Text)
+                                                                BillAmount = BillAmount - Convert.ToDouble(textInwardVatAmt.Text)
+                                                                  - Convert.ToDouble(textInwardAddVatAmt.Text);
+                                                            else if (CSTReturnApplicable == "CST" && CSTReturnApplicable == comboInwardTypeAmt.Text)
+                                                                BillAmount = BillAmount - Convert.ToDouble(textInwardVatAmt.Text);
+
+                                                            if (TotalRates > 0)
+                                                                TotalRate = (BillAmount
+                                                                              * (Convert.ToDouble(ArrRate[i].ToString()) - Convert.ToDouble(ArrDiscAmt[i].ToString()))) / TotalRates;
+
+                                                            dataGrid1[i, 5] = Convert.ToDouble(dataGrid1[i, 5]) - Convert.ToDouble(dataGrid1[i, 8]);
+
+                                                            //if (Convert.ToDouble(dataGrid1[i, 6]) < Convert.ToDouble(dataGrid1[i, 7]))
+                                                            //    dataGrid1[i, 5] = Convert.ToDouble(dataGrid1[i, 5]) - Convert.ToDouble(dataGrid1[i, 6]);
+                                                            //else
+                                                            //    dataGrid1[i, 5] = Convert.ToDouble(dataGrid1[i, 5]) - Convert.ToDouble(dataGrid1[i, 7]);
+
+
+                                                            string ItemName = dataGrid1[i, 1].ToString();
+                                                            if (ItemName.Contains("'"))
+                                                                ItemName = ItemName.Replace("'", "''");
+
+
+                                                            bool Isavail = Database.GetExecuteNonQueryCommand("insert into storeinwards values('"
+                                                              + Prefix + "','" + dataGrid1[i, 14].ToString() + "','" + dateTimePicker1.Value.ToString("yyyy-MM-dd") + "','"
+                                                              + ItemName + "','" + dataGrid1[i, 2].ToString() + "',"
+                                                              + dataGrid1[i, 6].ToString() + "," + dataGrid1[i, 7].ToString()
+                                                              + ",'" + dataGrid1[i, 3].ToString() + "','" + comboReport.Text
+                                                              + "'," + dataGrid1[i, 4].ToString()
+                                                              + "," + dataGrid1[i, 5].ToString() + "," + StoreInwardsIndex
+                                                              + ",'" + dataGrid1[i, 13].ToString()
+                                                              + "'," + dataGrid1[i, 12].ToString() + "," + TotalRate
+                                                              + ",'" + FrmMain.UserName + "'," + dataGrid1[i, 7].ToString()
+                                                              + "," + DiscPer + "," + ExcisePer + ","
+                                                              + VatPer + "," + DiscAmt + "," + ExciseAmt + "," + VatAmt +
+                                                              ",'" + dataGrid1[i, 10].ToString() + "','"
+                                                              + dataGrid1[i, 9].ToString() + "'," + dataGrid1[i, 8].ToString()
+                                                              + ",'" + comboCompanyName.Text + "',0,0,'','"
+                                                              + dataGrid1[i, 15].ToString() + "','',0," + Utility.SafeConvertToDouble(dataGrid1[i, 16]) + ","
+                                                              + dataGrid1[i, 17].ToString() + ","
+                                                              + dataGrid1[i, 18].ToString() + ","
+                                                              + dataGrid1[i, 19].ToString() + ","
+                                                              + dataGrid1[i, 20].ToString() + ","
+                                                              + dataGrid1[i, 21].ToString() + ","
+                                                              + dataGrid1[i, 22].ToString() + ","
+                                                              + dataGrid1[i, 23].ToString() + ","
+                                                              + Utility.SafeConvertToDouble(dataGrid1[i, 24].ToString())
+                                                              + ")");
+
+
+                                                            if (Isavail)
+                                                                x = 1;
+
+
+
+                                                            /// update Stock in hand in Item Table
+                                                            //StockInHand = GetStock_Item(dataGrid1[i, 2].ToString());
+                                                            double qty = Convert.ToDouble(dataGrid1[i, 8].ToString());
+                                                            //StockInHand = StockInHand + qty;//Convert.ToInt32(dataGrid1[i, 8].ToString());
+                                                            PostMRNQty(dataGrid1[i, 2].ToString(), qty, dataGrid1[i, 11].ToString());
+                                                            StoreInwardsIndex = StoreInwardsIndex + 1;
+                                                            UpdatePendingQty_FinalQuotation_Itemcode(PurchaseCodeNo, Convert.ToDouble(dataGrid1[i, 5].ToString()), ArrItemCode[i].ToString());
+
+                                                        }
+                                                    }
+                                                }
+
+                                                // Fill Value in StoreInwardsPayment Table
+                                                if (x > 0)
+                                                {
+                                                    Database.CommitTransaction();
+                                                    Database.Closeconnection();
+                                                    //DebitNote(Prefix, StoreInwardsIndex);
+                                                    MessageBox.Show("Inwards No is generated for this Inwards " + Prefix + "\n\nMRN No:" + textMRNo.Text);
+
+                                                    if (textStoreInwards.Text.Length > 0)
+                                                        mmCommonFunction.AllocateMRNApproval(comboCompanyName.Text, textMRNo.Text, textStoreInwards.Text, dateTimePicker1.Value);
+
+                                                    dt.Rows.Clear();
+                                                    textInsuranceAmount.Text = "0";
+                                                    textNote.Text = "";
+                                                    textInwardHiEduAmt.Text = "0";
+                                                    textInwardHiEduPer.Text = "0";
+                                                    textInwardEduCessPer.Text = "0";
+                                                    textInwardEduCessAmt.Text = "0";
+                                                    textInwardExciseAmt.Text = "0";
+                                                    textInwardExcisePer.Text = "0";
+                                                    textInwardVatAmt.Text = "0";
+                                                    textInwardVatPer.Text = "0";
+
+                                                    textInwardAddVatAmt.Text = "0";
+                                                    textInwardAddVatPer.Text = "0";
+                                                    textDiscAmt.Text = "0";
+                                                    textDisc1Amt.Text = "0";
+                                                    textBillAmount.Text = "0";
+                                                    textFrieght.Text = "0";
+                                                    textSpDutyName.Text = "";
+                                                    textSpDutyAmount.Text = "0";
+
+                                                    textAdditionalDuty.Text = "0";
+                                                    textServiceTax.Text = "0";
+                                                    textPkg.Text = "0";
+                                                    textOtherCharge.Text = "0";
+
+                                                    checkFormToIssue.Checked = false;
+                                                    checkTaxInvoice.Checked = false;
+                                                    comboTypeofForm.Text = "";
+                                                    textFormNo.Text = "";
+
+                                                    textDorOfBill.Text = "";
+                                                    comboDeptt.Text = "";
+                                                    textBatchNo.Text = "";
+                                                    textLRNoDate.Text = "";
+                                                    textBillNo.Text = "";
+                                                    textChallanNo.Text = "";
+                                                    textRemarks.Text = "";
+
+                                                    textVehicalNo.Text = "";
+
+                                                    comboTransportName.Text = "";
+                                                    comboExpenseHead.Text = "";
+
+                                                    txt_G_Inw_No.Text = "";
+                                                    dtp_G_Inw_Date.Value = DateTime.Today;
+                                                    TxtEwayNo.Text = "";
+                                                    dtpEway.Value = DateTime.Today;
+                                                    Utility.UserInformation("Save ", "Inwards No is generated for this Inwards " + Prefix
+                                                          + "against purchase order ");
+
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                catch (Exception ex)
+                                {
+                                    Database.RollBackTransaction();
+                                    ErrorMessageBox.Show(ex);
+                                }
+                            }
+                        }
+                }
+            }
+        }
+
+        private void button4_Click_1(object sender, EventArgs e)
+        {
+
+        }
+
+        private void checkedListBox1_SelectedIndexChanged_1(object sender, EventArgs e)
+        {
+            try
+            {
+                int count = 0;
+                if (Database.OpenConnection(Utility.MaterialConnectionString))
+                {
+                    string firmname = "";
+
+                    if (btnUpdate.Enabled == true)
+                    {
+                        dt.Rows.Clear();
+                        ArrItemCode.Clear();
+                        ArrRate.Clear();
+
+                        Database.myreader = Database.GetExecuteReaderCommand("select * from Vw_StoreInwards where SrNo = '"
+                                  + textStoreInwards.Text + "'");
+                        while (Database.myreader.Read())
+                        {
+
+                            DataRow dr;
+                            dr = dt.NewRow();
+                            dr[0] = "True";
+                            dr[2] = Database.myreader["ItemName"].ToString();
+                            dr[1] = Database.myreader["ItemCode"].ToString();
+                            dr[4] = Database.myreader["Unit"].ToString();
+                            dr[3] = Database.myreader["OrderQty"].ToString();
+                            dr[5] = Database.myreader["PendingQty"].ToString();
+                            dr[6] = Database.myreader["ChallanQty"].ToString();
+                            dr[7] = Database.myreader["RecdQty"].ToString();
+                            dr[8] = Database.myreader["AcceptedQty"].ToString();
+                            dr[9] = Database.myreader["Purpose"].ToString();
+                            dr[10] = Database.myreader["Expr1"].ToString();
+                            dr[12] = Database.myreader["Rate"].ToString();
+                            dr[13] = Database.myreader["indentsubcode"].ToString();
+                            dr[14] = Database.myreader["PONo"].ToString();
+                            dr[15] = Database.myreader["Advlicenseno"].ToString();
+                            dr[16] = Database.myreader["Qtypcs"].ToString();
+
+
+                            dr[17] = Database.myreader["CGSTPer"].ToString();
+                            dr[18] = Database.myreader["CGSTAmount"].ToString();
+                            dr[19] = Database.myreader["SGSTPer"].ToString();
+                            dr[20] = Database.myreader["SGSTAmount"].ToString();
+                            dr[21] = Database.myreader["IGSTPer"].ToString();
+                            dr[22] = Database.myreader["IGSTAmount"].ToString();
+                            dr[23] = Database.myreader["NetWT"].ToString();
+                            dr[24] = Database.myreader["HSNCODE"].ToString();
+                            ArrRate.Add(Database.myreader["Rate"].ToString());
+                            dt.Rows.Add(dr);
+                            count = count + 1;
+                            ArrItemCode.Add(Database.myreader["Itemcode"].ToString());
+                            //  textIndentNo.Text = Database.myreader["Expr1"].ToString();
+                        }
+                        dataGrid1.DataMember = "myDT";
+                        dataGrid1.DataSource = ds;
+                        Database.myreader.Close();
+                        TotalItemCount = count;
+                        Database.Closeconnection();
+
+                    }
+                    else
+                    {
+                        string category = "";
+                        string subcategory = "";
+                        ArrayList ArrPurchasecode = new ArrayList();
+                        ArrayList ArrIndex = new ArrayList();
+                        string paymentterms = "";
+                        bool ispaymentterms = false;
+
+                        for (int i = 0; i < checkedListBox1.CheckedItems.Count; i++)
+                        {
+                            if (i == 0)
+                            {
+                                Database.myreader = Database.GetExecuteReaderCommand("select ltrim(rtrim(PayTerms)) from PurchaseInvoice where orderno = '"
+                            + checkedListBox1.CheckedItems[i].ToString() + "'");
+                                if (Database.myreader.Read())
+                                {
+
+                                    paymentterms = Database.myreader[0].ToString();
+                                }
+                                Database.myreader.Close();
+                                ArrPurchasecode.Add(checkedListBox1.CheckedItems[i].ToString());
+                            }
+                            else
+                            {
+
+                                ispaymentterms = false;
+
+                                Database.myreader = Database.GetExecuteReaderCommand("select PayTerms from PurchaseInvoice where orderno = '"
+                           + checkedListBox1.CheckedItems[i].ToString() + "' and ltrim(rtrim(PayTerms)) ='" + paymentterms + "'");
+                                if (Database.myreader.Read())
+                                    ispaymentterms = true;
+                                Database.myreader.Close();
+
+                                if (ispaymentterms)
+                                {
+                                    ArrPurchasecode.Add(checkedListBox1.CheckedItems[i].ToString());
+                                }
+                                else
+                                {
+                                    MessageBox.Show("You are not able to select two differnt Payment terms po in one :- Contact to Purchase deptt");
+                                    ArrIndex.Add(checkedListBox1.Items.IndexOf(checkedListBox1.CheckedItems[i].ToString()));
+
+                                }
+
+                            }
+                        }
+                        for (int j = 0; j < ArrIndex.Count; j++)
+                            this.checkedListBox1.SetItemCheckState(Convert.ToInt32(ArrIndex[j].ToString()), CheckState.Unchecked);
+
+
+                        dt.Rows.Clear();
+                        ArrItemCode.Clear();
+                        ArrRate.Clear();
+
+                        double exrate = 1;
+                        bool isfind = false;
+                        for (int i = 0; i < ArrPurchasecode.Count; i++)
+                        {
+                            string currency = "";
+
+                            Database.myreader = Database.GetExecuteReaderCommand("select * from vw_PurchaseInvoice where orderno = '"
+                                + ArrPurchasecode[i].ToString() + "'");
+                            if (Database.myreader.Read())
+                            {
+                                currency = Database.myreader["currency"].ToString();
+                            }
+                            Database.myreader.Close();
+
+                            if (!isfind)
+                            {
+                                Database.myreader = Database.GetExecuteReaderCommand("select Dollar,Pound,Euro from Despatch..currencyimport where ('" + dateTimePicker1.Value.ToString("yyyy-MM-dd") + "'  between sysdate and todate ) or ('" + dateTimePicker1.Value.ToString("yyyy-MM-dd") + "' >= sysdate and todate is NULL) ");
+                                if (Database.myreader.Read())
+                                {
+                                    if (currency == "EURO")
+                                        exrate = Convert.ToDouble(Database.myreader[2].ToString());
+                                    else if (currency == "GBP")
+                                        exrate = Convert.ToDouble(Database.myreader[1].ToString());
+                                    else if (currency == "USD")
+                                        exrate = Convert.ToDouble(Database.myreader[0].ToString());
+                                    else
+                                        exrate = 1;
+                                    isfind = true;
+                                }
+                                Database.myreader.Close();
+                            }
+
+
+
+                            Database.myreader = Database.GetExecuteReaderCommand("select *,Unitprice 'UnitPrice1',supplycompanyname,qtyunit  from  vw_purchaseinvoice where" +
+                                                           " orderno ='" + ArrPurchasecode[i].ToString() + "'");
+                            while (Database.myreader.Read())
+                            {
+
+                                DataRow dr;
+                                dr = dt.NewRow();
+                                dr[0] = 0;
+                                dr[1] = Database.myreader["ItemCode"].ToString();
+                                dr[2] = Database.myreader["Grade"].ToString();
+                                dr[4] = Database.myreader["QtyUnit"].ToString();
+                                dr[3] = Database.myreader["Quantity"].ToString();
+                                dr[5] = Database.myreader["PendingQuantity"].ToString();
+                                dr[6] = "";
+                                dr[7] = "";
+                                dr[8] = "";
+                                dr[9] = "";
+                                dr[10] = "";
+                                dr[11] = Database.myreader["QtyUnit"].ToString();
+                                ArrRate.Add(Convert.ToDouble(Database.myreader["Unitprice"].ToString()) * exrate);
+                                dr[12] = Convert.ToDouble(Database.myreader["Unitprice"].ToString()) * exrate;
+                                dr[13] = "";
+                                dr[14] = Database.myreader["orderno"].ToString();
+                                dr[24] = Convert.ToString(Database.myreader["HSNCODE"].ToString());
+                                dt.Rows.Add(dr);
+                                count = count + 1;
+                                ArrItemCode.Add(Database.myreader["Itemcode"].ToString());
+                                comboPaymentTerms.Text = Database.myreader["PayTerms"].ToString();
+                                firmname = Database.myreader["supplycompanyname"].ToString();
+                                textBoxExice.Text = Database.myreader["ExiceCheck"].ToString();
+
+                            }
+
+                            dataGrid1.DataMember = "myDT";
+                            dataGrid1.DataSource = ds;
+                            Database.myreader.Close();
+
+                            TotalItemCount = count;
+                        }
+
+                        Database.Closeconnection();
+
+
+                        comboCategory.Text = "RAW MATERIAL";
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                ErrorMessageBox.Show(ex);
+            }
+        }
+
+        private void DebitNote(string srno, int StoreInwardsIndex)
+        {
+            try
+            {
+                bool IsApplicableDebitNote = false;
+                double totalBasic = 0;
+                bool Isavail = true;
+                string DebitNoteNumber = "";
+                string IndentCode = "";
+
+                if (btnUpdate.Enabled == true)
+                {
+                    for (int i = 0; i < ArrItemCode.Count; i++)
+                    {
+                        if (dataGrid1[i, 0].ToString() == "True")
+                        {
+                            totalBasic += Convert.ToDouble(dataGrid1[i, 12].ToString());
+                            if (Convert.ToDouble(dataGrid1[i, 7].ToString()) > Convert.ToDouble(dataGrid1[i, 8].ToString()))
+                                IsApplicableDebitNote = true;
+                        }
+                    }
+                    if (IsApplicableDebitNote)
+                    {
+
+                        int VatPerc = 0;
+                        int AddvatPerc = 0;
+                        if (comboInwardTypeAmt.Text == "VAT")
+                        {
+                            int DiffVat = Convert.ToInt32(Convert.ToDouble(textBillAmount.Text) - Convert.ToDouble(textInwardVatAmt.Text)
+                                - Convert.ToDouble(textInwardAddVatAmt.Text));
+                            if (DiffVat > 0)
+                            {
+                                VatPerc = Convert.ToInt32((100 * Convert.ToDouble(textInwardVatAmt.Text)) / DiffVat);
+                                AddvatPerc = Convert.ToInt32((100 * Convert.ToDouble(textInwardAddVatAmt.Text)) / DiffVat);
+                            }
+                        }
+                        if (Database.OpenConnection(Utility.MaterialConnectionString))
+                        {
+                            Database.BeginTransaction();
+
+                            int TotalDebitAmount = 0;
+                            string TotalAMountinwords = "";
+                            for (int i = 0; i < ArrItemCode.Count; i++)
+                            {
+                                if (dataGrid1[i, 0].ToString() == "True" && (Convert.ToDouble(dataGrid1[i, 7].ToString()) > Convert.ToDouble(dataGrid1[i, 8].ToString())))
+                                {
+                                    int temp = Convert.ToInt32((Convert.ToDouble(dataGrid1[i, 7].ToString()) - Convert.ToDouble(dataGrid1[i, 8].ToString()))
+                                          * Convert.ToDouble(dataGrid1[i, 12].ToString()));
+
+                                    temp += Convert.ToInt32((temp * VatPerc) / 100);
+                                    TotalDebitAmount += temp;
+
+                                }
+                            }
+
+                            TotalDebitAmount += Convert.ToInt32(textInsuranceAmount.Text);
+                            TotalDebitAmount += Convert.ToInt32(textDiscAmt.Text);
+                            TotalDebitAmount += Convert.ToInt32(textDisc1Amt.Text);
+                            TotalDebitAmount += Convert.ToInt32(textInsuranceAmount.Text);
+                            TotalDebitAmount += Convert.ToInt32(textOtherCharge.Text);
+                            TotalDebitAmount += Convert.ToInt32(textFrieght.Text);
+                            TotalDebitAmount += Convert.ToInt32(textPkg.Text);
+                            TotalDebitAmount += Convert.ToInt32(textSpDutyAmount.Text);
+                            TotalAMountinwords = Utility.IntegerToWords(Convert.ToInt64(TotalDebitAmount));
+
+                            int DebitNotesrno = 0;
+                            bool IsDebitNote = false;
+                            Database.myreader = Database.GetExecuteReaderCommand("select DebitNoteSrno,DebitNoteNumber from debitnote where srno = '"
+                               + srno + "'");
+                            if (Database.myreader.Read())
+                            {
+                                DebitNotesrno = Convert.ToInt32(Database.myreader[0].ToString());
+                                DebitNoteNumber = Database.myreader[1].ToString();
+                                IsDebitNote = true;
+                            }
+                            Database.myreader.Close();
+                            Database.GetExecuteNonQueryCommand("delete from debitnote where srno = '" + srno + "'");
+                            Database.GetExecuteNonQueryCommand("delete from debitnoteitem where srno = '" + srno + "'");
+                            if (!IsDebitNote)
+                            {
+
+                                Database.myreader = Database.GetExecuteReaderCommand("select IndentCode from factoryinfo where name = '"
+                                 + comboCompanyName.Text + "'");
+                                if (Database.myreader.Read())
+                                    IndentCode = Database.myreader[0].ToString();
+                                Database.myreader.Close();
+
+                                Database.myreader = Database.GetExecuteReaderCommand("select DebitNoteSrno,DebitNoteNumber from debitnote where companyname = '"
+                                   + comboCompanyName.Text + "' and yr = '" + comboYear.Text + "' order by DebitNoteSrno desc");
+                                if (Database.myreader.Read())
+                                {
+                                    DebitNotesrno = Convert.ToInt32(Database.myreader[0].ToString());
+                                    DebitNoteNumber = Database.myreader[1].ToString();
+                                }
+                                Database.myreader.Close();
+                                DebitNotesrno = DebitNotesrno + 1;
+                                DebitNoteNumber = IndentCode + "/DB/" + comboYear.Text + "/" + DebitNotesrno.ToString();
+                            }
+
+                            string CombinePONo = "";
+                            for (int i = 0; i < checkedListBox1.CheckedItems.Count; i++)
+                                CombinePONo = CombinePONo + checkedListBox1.Items[i].ToString();
+
+                            Database.GetExecuteNonQueryCommand("insert into DebitNote values('"
+                               + DebitNoteNumber + "'," + DebitNotesrno + ",'Qty Difference','"
+                               + srno + "','" + CombinePONo + "','" + comboPartyName.Text +
+                               "','" + comboDeptt.Text + "','" + dateTimePicker1.Value.ToString("yyyy-MM-dd")
+                               + "','" + textDorOfBill.Text + "','" + textVehicalNo.Text
+                               + "','" + textBillNo.Text + "','" + comboTransportName.Text
+                               + "','" + textLRNoDate.Text + "','" + textChallanNo.Text
+                               + "','" + textMRNo.Text + "','" + textOther.Text
+                               + "','" + textRemarks.Text + "','" + comboCompanyName.Text
+                               + "','" + FrmMain.UserName + "','" + comboYear.Text
+                               + "','" + dateTimeChallan.Value + "'," + textFrieght.Text
+                               + "," + textPkg.Text + "," + textOtherCharge.Text
+                               + "," + textBillAmount.Text + ",'" + comboPartyName.Text
+                               + "'," + textInwardExcisePer.Text + "," + textInwardEduCessPer.Text
+                               + "," + textInwardHiEduPer.Text + "," + VatPerc
+                               + "," + AddvatPerc + "," + textInwardExciseAmt.Text
+                               + "," + textInwardEduCessAmt.Text + "," + textInwardHiEduAmt.Text
+                               + "," + textInwardVatAmt.Text + "," + textInwardAddVatAmt.Text
+                               + ",'" + comboInwardType.Text + "','" + comboReportType.Text
+                               + "'," + textDiscAmt.Text + "," + textDisc1Amt.Text
+                               + "," + textInsuranceAmount.Text + ",'" + textSpDutyName.Text
+                               + "'," + textSpDutyAmount.Text + ",'" + CombinePONo
+                               + "','" + "','" + textNote.Text
+                               + "','" + textBatchNo.Text + "','','',''," + TotalDebitAmount
+                               + ",'" + TotalAMountinwords + "','','')");
+
+
+                            for (int i = 0; i < ArrItemCode.Count; i++)
+                            {
+                                if (dataGrid1[i, 0].ToString() == "True" && (Convert.ToDouble(dataGrid1[i, 7].ToString()) > Convert.ToDouble(dataGrid1[i, 8].ToString())))
+                                {
+                                    double DiscPer = 0;
+                                    double ExcisePer = 0;
+                                    double VatPer = 0;
+                                    double TotalRates = 0;
+                                    double DiscAmt = 0;
+                                    ArrayList ArrDiscAmt = new ArrayList();
+                                    for (int j = 0; j < ArrItemCode.Count; j++)
+                                    {
+                                        DiscAmt = 0;
+                                        if (dataGrid1[j, 0].ToString() == "True")
+                                        {
+                                            Database.myreader = Database.GetExecuteReaderCommand("select Discount from Vw_PurchaseOrder where Purchasecode = '"
+                                                  + dataGrid1[j, 14].ToString() + "' and Itemcode = '" + dataGrid1[j, 2].ToString() + "'");
+                                            if (Database.myreader.Read())
+                                                DiscPer = Convert.ToDouble(Database.myreader["Discount"].ToString());
+                                            Database.myreader.Close();
+
+                                            if (DiscPer > 0)
+                                                DiscAmt = ((Convert.ToDouble(dataGrid1[j, 12].ToString()) * DiscPer) / 100);
+                                            TotalRates += (Convert.ToDouble(dataGrid1[j, 12].ToString()) - DiscAmt) * Convert.ToDouble(dataGrid1[j, 8].ToString());
+                                        }
+                                        ArrDiscAmt.Add(DiscAmt.ToString());
+                                    }
+                                    double TotalRate = Convert.ToDouble(ArrRate[i]);
+                                    //DiscAmt = 0;
+                                    double ExciseAmt = 0;
+                                    double VatAmt = 0;
+
+                                    TotalRate = (Convert.ToDouble(textBillAmount.Text)
+                                                  * (Convert.ToDouble(dataGrid1[i, 12].ToString()) - Convert.ToDouble(ArrDiscAmt[i].ToString()))) / TotalRates;
+
+                                    if (Convert.ToDouble(dataGrid1[i, 6]) < Convert.ToDouble(dataGrid1[i, 7]))
+                                        dataGrid1[i, 5] = Convert.ToDouble(dataGrid1[i, 5]) - Convert.ToDouble(dataGrid1[i, 6]);
+                                    else
+                                        dataGrid1[i, 5] = Convert.ToDouble(dataGrid1[i, 5]) - Convert.ToDouble(dataGrid1[i, 7]);
+
+
+                                    string ItemName = dataGrid1[i, 1].ToString();
+                                    if (ItemName.Contains("'"))
+                                        ItemName = ItemName.Replace("'", "''");
+
+                                    Isavail = Database.GetExecuteNonQueryCommand("insert into debitnoteitem values('"
+                                                                           + DebitNoteNumber + "'," + DebitNotesrno + ",'"
+                                                                         + srno + "','" + dataGrid1[i, 14].ToString() + "','" + dateTimePicker1.Value.ToString("yyyy-MM-dd") + "','"
+                                                                         + ItemName + "','" + dataGrid1[i, 2].ToString() + "',"
+                                                                         + dataGrid1[i, 6].ToString() + "," + dataGrid1[i, 7].ToString()
+                                                                         + ",'" + dataGrid1[i, 3].ToString() + "','" + comboReport.Text
+                                                                         + "'," + dataGrid1[i, 4].ToString()
+                                                                         + "," + dataGrid1[i, 5].ToString() + "," + StoreInwardsIndex
+                                                                         + ",'" + dataGrid1[i, 13].ToString()
+                                                                         + "'," + dataGrid1[i, 12].ToString() + "," + TotalRate
+                                                                         + ",'" + FrmMain.UserName + "'," + dataGrid1[i, 7].ToString()
+                                                                         + "," + DiscPer + "," + ExcisePer + ","
+                                                                         + VatPer + "," + DiscAmt + "," + ExciseAmt + "," + VatAmt +
+                                                                         ",'" + dataGrid1[i, 10].ToString() + "','"
+                                                                         + dataGrid1[i, 9].ToString() + "'," + dataGrid1[i, 8].ToString()
+                                                                         + ",'" + comboCompanyName.Text + "',0,0"
+                                                                         + ",0," + (Convert.ToDouble(dataGrid1[i, 7].ToString()) - Convert.ToDouble(dataGrid1[i, 8].ToString()))
+                                                                         + "," + (Convert.ToDouble(dataGrid1[i, 7].ToString()) - Convert.ToDouble(dataGrid1[i, 8].ToString())) *
+                                                                         Convert.ToDouble(dataGrid1[i, 12].ToString()) + ")");
+                                }
+                            }
+                            Database.CommitTransaction();
+                        }
+                    }
+                }
+                else
+                {
+                    for (int i = 0; i < TotalItemCount; i++)
+                    {
+                        if (dataGrid1[i, 0].ToString() == "True")
+                        {
+                            totalBasic += Convert.ToDouble(dataGrid1[i, 12].ToString());
+                            if (Convert.ToDouble(dataGrid1[i, 7].ToString()) > Convert.ToDouble(dataGrid1[i, 8].ToString()))
+                                IsApplicableDebitNote = true;
+                        }
+                    }
+                    if (IsApplicableDebitNote)
+                    {
+
+                        int VatPerc = 0;
+                        int AddvatPerc = 0;
+                        if (comboInwardTypeAmt.Text == "VAT")
+                        {
+
+                            int DiffVat = Convert.ToInt32(Convert.ToDouble(textBillAmount.Text) - Convert.ToDouble(textInwardVatAmt.Text)
+                                 - Convert.ToDouble(textInwardAddVatAmt.Text));
+
+                            if (DiffVat > 0)
+                            {
+                                VatPerc = Convert.ToInt32((100 * Convert.ToDouble(textInwardVatAmt.Text)) / DiffVat);
+                                AddvatPerc = Convert.ToInt32((100 * Convert.ToDouble(textInwardAddVatAmt.Text)) / DiffVat);
+                            }
+                        }
+
+
+
+                        if (Database.OpenConnection(Utility.MaterialConnectionString))
+                        {
+                            Database.BeginTransaction();
+
+                            int DebitNotesrno = 0;
+
+                            int TotalDebitAmount = 0;
+                            string TotalAMountinwords = "";
+                            for (int i = 0; i < TotalItemCount; i++)
+                            {
+                                if (dataGrid1[i, 0].ToString() == "True" && (Convert.ToDouble(dataGrid1[i, 7].ToString()) > Convert.ToDouble(dataGrid1[i, 8].ToString())))
+                                {
+                                    int temp = Convert.ToInt32((Convert.ToDouble(dataGrid1[i, 7].ToString()) - Convert.ToDouble(dataGrid1[i, 8].ToString()))
+                                          * Convert.ToDouble(dataGrid1[i, 12].ToString()));
+
+                                    temp += Convert.ToInt32((temp * VatPerc) / 100);
+                                    TotalDebitAmount += temp;
+
+                                }
+                            }
+
+                            TotalDebitAmount += Convert.ToInt32(textInsuranceAmount.Text);
+                            TotalDebitAmount += Convert.ToInt32(textDiscAmt.Text);
+                            TotalDebitAmount += Convert.ToInt32(textDisc1Amt.Text);
+                            TotalDebitAmount += Convert.ToInt32(textInsuranceAmount.Text);
+                            TotalDebitAmount += Convert.ToInt32(textOtherCharge.Text);
+                            TotalDebitAmount += Convert.ToInt32(textFrieght.Text);
+                            TotalDebitAmount += Convert.ToInt32(textPkg.Text);
+                            TotalDebitAmount += Convert.ToInt32(textSpDutyAmount.Text);
+                            TotalAMountinwords = Utility.IntegerToWords(Convert.ToInt64(TotalDebitAmount));
+
+                            Database.GetExecuteNonQueryCommand("delete from debitnote where srno = '" + srno + "'");
+                            Database.GetExecuteNonQueryCommand("delete from debitnoteitem where srno = '" + srno + "'");
+
+                            Database.myreader = Database.GetExecuteReaderCommand("select IndentCode from factoryinfo where name = '"
+                               + comboCompanyName.Text + "'");
+                            if (Database.myreader.Read())
+                                IndentCode = Database.myreader[0].ToString();
+                            Database.myreader.Close();
+
+                            Database.myreader = Database.GetExecuteReaderCommand("select DebitNoteSrno,DebitNoteNumber from debitnote where companyname = '"
+                               + comboCompanyName.Text + "' and yr = '" + comboYear.Text + "' order by DebitNoteSrno desc");
+                            if (Database.myreader.Read())
+                            {
+                                DebitNotesrno = Convert.ToInt32(Database.myreader[0].ToString());
+                                DebitNoteNumber = Database.myreader[1].ToString();
+                            }
+                            Database.myreader.Close();
+
+                            DebitNotesrno = DebitNotesrno + 1;
+
+                            DebitNoteNumber = IndentCode + "/DB/" + comboYear.Text + "/" + DebitNotesrno.ToString();
+
+
+                            string CombinePONo = "";
+                            for (int i = 0; i < checkedListBox1.CheckedItems.Count; i++)
+                                CombinePONo = CombinePONo + checkedListBox1.Items[i].ToString();
+
+                            Database.GetExecuteNonQueryCommand("insert into DebitNote values('"
+                               + DebitNoteNumber + "'," + DebitNotesrno + ",'Qty Difference','"
+                               + srno + "','" + CombinePONo + "','" + comboPartyName.Text +
+                               "','" + comboDeptt.Text + "','" + dateTimePicker1.Value.ToString("yyyy-MM-dd")
+                               + "','" + textDorOfBill.Text + "','" + textVehicalNo.Text
+                               + "','" + textBillNo.Text + "','" + comboTransportName.Text
+                               + "','" + textLRNoDate.Text + "','" + textChallanNo.Text
+                               + "','" + textMRNo.Text + "','" + textOther.Text
+                               + "','" + textRemarks.Text + "','" + comboCompanyName.Text
+                               + "','" + FrmMain.UserName + "','" + comboYear.Text
+                               + "','" + dateTimeChallan.Value + "'," + textFrieght.Text
+                               + "," + textPkg.Text + "," + textOtherCharge.Text
+                               + "," + textBillAmount.Text + ",'" + comboPartyName.Text
+                               + "'," + textInwardExcisePer.Text + "," + textInwardEduCessPer.Text
+                               + "," + textInwardHiEduPer.Text + "," + VatPerc
+                               + "," + AddvatPerc + "," + textInwardExciseAmt.Text
+                               + "," + textInwardEduCessAmt.Text + "," + textInwardHiEduAmt.Text
+                               + "," + textInwardVatAmt.Text + "," + textInwardAddVatAmt.Text
+                               + ",'" + comboInwardType.Text + "','" + comboReportType.Text
+                               + "'," + textDiscAmt.Text + "," + textDisc1Amt.Text
+                               + "," + textInsuranceAmount.Text + ",'" + textSpDutyName.Text
+                               + "'," + textSpDutyAmount.Text + ",'" + CombinePONo
+                               + "','" + "','" + textNote.Text
+                               + "','" + textBatchNo.Text + "','','',''," + TotalDebitAmount
+                               + ",'" + TotalAMountinwords + "')");
+
+
+                            for (int i = 0; i < TotalItemCount; i++)
+                            {
+                                if (dataGrid1[i, 0].ToString() == "True" && (Convert.ToDouble(dataGrid1[i, 7].ToString()) > Convert.ToDouble(dataGrid1[i, 8].ToString())))
+                                {
+
+
+                                    double DiscPer = 0;
+                                    double ExcisePer = 0;
+                                    double VatPer = 0;
+                                    double TotalRates = 0;
+                                    double DiscAmt = 0;
+
+                                    ArrayList ArrDiscAmt = new ArrayList();
+                                    for (int j = 0; j < TotalItemCount; j++)
+                                    {
+                                        DiscAmt = 0;
+                                        if (dataGrid1[j, 0].ToString() == "True")
+                                        {
+                                            Database.myreader = Database.GetExecuteReaderCommand("select Discount from Vw_PurchaseOrder where Purchasecode = '"
+                                                  + dataGrid1[j, 14].ToString() + "' and Itemcode = '" + dataGrid1[j, 2].ToString() + "'");
+                                            if (Database.myreader.Read())
+                                                DiscPer = Convert.ToDouble(Database.myreader[0].ToString());
+                                            Database.myreader.Close();
+
+                                            if (DiscPer > 0)
+                                                DiscAmt = ((Convert.ToDouble(dataGrid1[j, 12].ToString()) * DiscPer) / 100);
+                                            TotalRates += (Convert.ToDouble(dataGrid1[j, 12].ToString()) - DiscAmt) * Convert.ToDouble(dataGrid1[j, 8].ToString());
+                                        }
+                                        ArrDiscAmt.Add(DiscAmt.ToString());
+
+                                    }
+
+
+
+                                    double TotalRate = Convert.ToDouble(ArrRate[i]);
+                                    //DiscAmt = 0;
+                                    double ExciseAmt = 0;
+                                    double VatAmt = 0;
+
+                                    TotalRate = (Convert.ToDouble(textBillAmount.Text)
+                                                  * (Convert.ToDouble(dataGrid1[i, 12].ToString()) - Convert.ToDouble(ArrDiscAmt[i].ToString()))) / TotalRates;
+
+                                    if (Convert.ToDouble(dataGrid1[i, 6]) < Convert.ToDouble(dataGrid1[i, 7]))
+                                        dataGrid1[i, 5] = Convert.ToDouble(dataGrid1[i, 5]) - Convert.ToDouble(dataGrid1[i, 6]);
+                                    else
+                                        dataGrid1[i, 5] = Convert.ToDouble(dataGrid1[i, 5]) - Convert.ToDouble(dataGrid1[i, 7]);
+
+
+                                    string ItemName = dataGrid1[i, 1].ToString();
+                                    if (ItemName.Contains("'"))
+                                        ItemName = ItemName.Replace("'", "''");
+
+
+                                    Isavail = Database.GetExecuteNonQueryCommand("insert into debitnoteitem values('"
+                                        + DebitNoteNumber + "'," + DebitNotesrno + ",'"
+                                      + srno + "','" + dataGrid1[i, 14].ToString() + "','" + dateTimePicker1.Value.ToString("yyyy-MM-dd") + "','"
+                                      + ItemName + "','" + dataGrid1[i, 2].ToString() + "',"
+                                      + dataGrid1[i, 6].ToString() + "," + dataGrid1[i, 7].ToString()
+                                      + ",'" + dataGrid1[i, 3].ToString() + "','" + comboReport.Text
+                                      + "'," + dataGrid1[i, 4].ToString()
+                                      + "," + dataGrid1[i, 5].ToString() + "," + StoreInwardsIndex
+                                      + ",'" + dataGrid1[i, 13].ToString()
+                                      + "'," + dataGrid1[i, 12].ToString() + "," + TotalRate
+                                      + ",'" + FrmMain.UserName + "'," + dataGrid1[i, 7].ToString()
+                                      + "," + DiscPer + "," + ExcisePer + ","
+                                      + VatPer + "," + DiscAmt + "," + ExciseAmt + "," + VatAmt +
+                                      ",'" + dataGrid1[i, 10].ToString() + "','"
+                                      + dataGrid1[i, 9].ToString() + "'," + dataGrid1[i, 8].ToString()
+                                      + ",'" + comboCompanyName.Text + "',0,0"
+                                      + ",0," + (Convert.ToDouble(dataGrid1[i, 7].ToString()) - Convert.ToDouble(dataGrid1[i, 8].ToString()))
+                                      + "," + (Convert.ToDouble(dataGrid1[i, 7].ToString()) - Convert.ToDouble(dataGrid1[i, 8].ToString())) *
+                                      Convert.ToDouble(dataGrid1[i, 12].ToString()) + ")");
+
+                                }
+                            }
+                            Database.CommitTransaction();
+                        }
+                        if (Isavail)
+                            MessageBox.Show("Debit Note No " + DebitNoteNumber + " is saved successfully");
+
+                    }
+
+                }
+            }
+            catch (Exception ex)
+            {
+                Database.RollBackTransaction();
+                ErrorMessageBox.Show(ex);
+            }
+        }
+
+
+        private void frmStoreInwardsMultiPO_Load(object sender, EventArgs e)
+        {
+            Tools.CallFunction.Form_Load(Form_Load, this.Name);
+        }
+
+        private void ReadData(bool IsCondition)
+        {
+            try
+            {
+                if (Database.OpenConnection(Utility.MaterialConnectionString))
+                {
+
+                    string condition = " and billamount = 0";
+                    Database.myreader = Database.GetExecuteReaderCommand("select * from mrnmodificationrequest where Storeinwardno = '"
+                                  + textStoreInwards.Text + "' and status = 'Approved' ");
+                    while (Database.myreader.Read())
+                        condition = "";
+                    Database.myreader.Close();
+
+                    if (textStoreInwards.Text == (string)Database.GetExecuteScalarCommand_return("SELECT TOP 1 SrNo FROM Vw_StoreInwards ORDER BY SysDate DESC"))
+                        condition = "";
+
+                    if (IsCondition)
+                        condition = "";
+
+
+                    string Compname = "";
+                    string PartyName = "";
+                    string PONo = "";
+                    string Reportname = "";
+                    string categroy = "";
+                    string subcategory = "";
+                    string BLDate = "";
+                    //DateTime Sydate = dateTimePicker1.Value;
+                    Database.myreader = Database.GetExecuteReaderCommand("select * from Vw_StoreInwards where SrNo = '"
+                              + textStoreInwards.Text + "' and BillofLadingNumber != '' and PONo != 'No PO'" + condition);
+                    if (Database.myreader.Read())
+                    {
+                        Compname = Database.myreader["CompanyName"].ToString();
+                        PartyName = Database.myreader["PartyName"].ToString();
+                        categroy = Database.myreader["Category"].ToString();
+                        subcategory = Database.myreader["subcategory"].ToString();
+                    }
+                    Database.myreader.Close();
+
+                    comboCompanyName.Text = Compname;
+                    ApplySavedMRNGodown(textStoreInwards.Text); // MRN-GODOWN
+                    if (!comboPartyName.Items.Contains(PartyName))
+                        comboPartyName.Items.Add(PartyName);
+                    comboPartyName.Text = PartyName;
+                    comboCategory.Text = categroy;
+                    comboSubCategory.Text = subcategory;
+
+                    ArrItemCode.Clear();
+                    ArrRate.Clear();
+                    dt.Rows.Clear();
+                    DataRow dr;
+                    TotalItemCount = 0;
+
+                    checkedListBox1.Items.Clear();
+
+
+                    if (condition == "")
+                    {
+                        DtChallanQty.ReadOnly = false;
+                        DtRecdQty.ReadOnly = false;
+                        DtAccptedQty.ReadOnly = false;
+                    }
+                    else
+                    {
+                        DtChallanQty.ReadOnly = true;
+                        DtRecdQty.ReadOnly = true;
+                        DtAccptedQty.ReadOnly = true;
+                    }
+
+
+                    Database.OpenConnection(Utility.MaterialConnectionString);
+
+                    Database.myreader = Database.GetExecuteReaderCommand("select * from Vw_StoreInwards where SrNo = '"
+                                  + textStoreInwards.Text + "' and BillofLadingNumber != '' and PONo != 'No PO'" + condition);
+                    if (Database.myreader.HasRows)
+                    {
+                        while (Database.myreader.Read())
+                        {
+                            //  IsUpdate = true;
+                            btnUpdate.Enabled = true;
+                            btnSave.Enabled = false;
+                            btnDelete.Enabled = true;
+                            bool IsAvail = false;
+
+                            for (int i = 0; i < checkedListBox1.Items.Count; i++)
+                            {
+                                if (checkedListBox1.Items[i].ToString() == Database.myreader["PONo"].ToString())
+                                    IsAvail = true;
+                            }
+                            if (!IsAvail)
+                                checkedListBox1.Items.Add(Database.myreader["PONo"].ToString());
+
+                            ArrItemCode.Add(Database.myreader["ItemCode"].ToString());
+                            dr = dt.NewRow();
+                            dr[0] = "True";
+                            dr[2] = Database.myreader["ItemName"].ToString();
+                            dr[1] = Database.myreader["ItemCode"].ToString();
+                            dr[4] = Database.myreader["Unit"].ToString();
+                            dr[3] = Database.myreader["OrderQty"].ToString();
+                            dr[5] = Database.myreader["PendingQty"].ToString();
+                            dr[6] = Database.myreader["ChallanQty"].ToString();
+                            dr[7] = Database.myreader["RecdQty"].ToString();
+                            dr[8] = Database.myreader["AcceptedQty"].ToString();
+                            dr[9] = Database.myreader["Purpose"].ToString();
+                            dr[10] = Database.myreader["Expr1"].ToString();
+                            dr[12] = Database.myreader["Rate"].ToString();
+                            dr[13] = "";
+                            dr[14] = Database.myreader["PONo"].ToString();
+                            dr[15] = Database.myreader["Advlicenseno"].ToString();
+                            dr[16] = Database.myreader["Qtypcs"].ToString();
+                            dr[17] = Database.myreader["CGSTPer"].ToString();
+                            dr[18] = Database.myreader["CGSTAmount"].ToString();
+                            dr[19] = Database.myreader["SGSTPer"].ToString();
+                            dr[20] = Database.myreader["SGSTAmount"].ToString();
+                            dr[21] = Database.myreader["IGSTPer"].ToString();
+                            dr[22] = Database.myreader["IGSTAmount"].ToString();
+                            dr[23] = Database.myreader["NetWT"].ToString();
+                            dr[24] = Database.myreader["HSNCODE"].ToString();
+                            dateTimePicker1.Value = (DateTime)Database.myreader["sysDate"];
+                            //PartyName = Database.myreader["PartyName"].ToString();
+                            comboDeptt.Text = Database.myreader["Deptt"].ToString();
+                            textDorOfBill.Text = Database.myreader["DorOfBill"].ToString();
+                            textVehicalNo.Text = Database.myreader["VehicalNo"].ToString();
+                            textBillNo.Text = Database.myreader["BillNo"].ToString();
+                            comboTransportName.Text = Database.myreader["TransportName"].ToString();
+                            textLRNoDate.Text = Database.myreader["LRNoDate"].ToString();
+                            textChallanNo.Text = Database.myreader["ChallanNo"].ToString();
+                            textMRNo.Text = Database.myreader["Mrno"].ToString();
+                            textOther.Text = Database.myreader["Other"].ToString();
+                            textRemarks.Text = Database.myreader["Remarks"].ToString();
+                            // Compname = Database.myreader["CompanyName"].ToString();
+                            dateTimeChallan.Text = Database.myreader["ChallanDate"].ToString();
+
+                            Reportname = Database.myreader["ReportType"].ToString();
+
+                            textFrieght.Text = Database.myreader["Frieght"].ToString();
+                            textPkg.Text = Database.myreader["PkgFwd"].ToString();
+                            textOtherCharge.Text = Database.myreader["OtherChg"].ToString();
+                            textBillAmount.Text = Database.myreader["BillAmount"].ToString();
+
+                            comboCompanyName.Enabled = false;
+                            //comboTypeOfPO.Enabled = false;
+                            PONo = Database.myreader["PONo"].ToString();
+
+                            textInwardExcisePer.Text = Database.myreader["ExcisePerc"].ToString();
+                            textInwardEduCessPer.Text = Database.myreader["EduCessPerc"].ToString();
+                            textInwardHiEduPer.Text = Database.myreader["HiEduCessPerc"].ToString();
+
+                            textInwardVatPer.Text = Database.myreader["VatPerc"].ToString();
+                            textInwardAddVatPer.Text = Database.myreader["AddVatPerc"].ToString();
+
+                            textInwardExciseAmt.Text = Database.myreader["ExciseAmount"].ToString();
+                            textInwardEduCessAmt.Text = Database.myreader["EduCessAmount"].ToString();
+                            textInwardHiEduAmt.Text = Database.myreader["HiEduCessAmount"].ToString();
+
+                            textInwardVatAmt.Text = Database.myreader["VatAmount"].ToString();
+                            textInwardAddVatAmt.Text = Database.myreader["AddVatAmount"].ToString();
+
+                            comboInwardType.Text = Database.myreader["InwardVatType"].ToString();
+
+                            comboReportType.Text = Database.myreader["Expr2"].ToString();
+
+                            textDiscAmt.Text = Database.myreader["InwardDiscAmt"].ToString();
+                            textDisc1Amt.Text = Database.myreader["DiscAmt1"].ToString();
+
+                            //textDiscAmt.Text = Database.myreader["DiscAmt"].ToString();
+                            //textDisc1Amt.Text = Database.myreader["DiscAmt1"].ToString();
+                            textInsuranceAmount.Text = Database.myreader["InsuranceAmt"].ToString();
+                            textSpDutyName.Text = Database.myreader["SpDutyName"].ToString();
+                            textSpDutyAmount.Text = Database.myreader["SpDutyAmt"].ToString();
+
+                            textBatchNo.Text = Database.myreader["BatchNo"].ToString();
+                            textNote.Text = Database.myreader["Note"].ToString();
+                            textRemarks.Text = Database.myreader["Remarks"].ToString();
+
+                            dateTimeBill.Text = Database.myreader["BillDate"].ToString();
+
+                            if (Database.myreader["TaxInvoice"].ToString() == "yes")
+                                checkTaxInvoice.Checked = true;
+                            else
+                                checkTaxInvoice.Checked = false;
+
+                            if (Database.myreader["FormToIssue"].ToString() == "yes")
+                            {
+                                checkFormToIssue.Checked = true;
+                                comboTypeofForm.Text = Database.myreader["TypeofForm"].ToString();
+                                textFormNo.Text = Database.myreader["FormNo"].ToString();
+                                dateTimeForm.Text = Database.myreader["FormDate"].ToString();
+                            }
+                            else
+
+                                checkFormToIssue.Checked = false;
+                            comboAdvanceLicense.Text = Database.myreader["advlicenseno"].ToString();
+                            textBillofLadingNumber.Text = Database.myreader["BillofLadingNumber"].ToString();
+                            textBillofEntryNumber.Text = Database.myreader["BillofEntryNumber"].ToString();
+                            textFOBValue.Text = Database.myreader["FOBValue"].ToString();
+                            textCIFValue.Text = Database.myreader["CIFValue"].ToString();
+
+                            textServiceTax.Text = Database.myreader["ServiceTax"].ToString();
+                            textAdditionalDuty.Text = Database.myreader["additionalDuty"].ToString();
+                            comboExpenseHead.Text = Database.myreader["ExpenseHead"].ToString();
+                            comboPaymentTerms.Text = Database.myreader["Paymentterms"].ToString();
+                            BLDate = Database.myreader["BlDate"].ToString();
+                            textRoundOff.Text = Database.myreader["roundoff"].ToString();
+                            TxtEwayNo.Text = Convert.ToString(Database.myreader["EWayNo"]);
+                            dtpEway.Value = Convert.ToDateTime(Database.myreader["EWayDt"]);
+                            txtTDS.Text = Convert.ToString(Database.myreader["TDSAmt"]);
+                            dt.Rows.Add(dr);
+                        }
+                    }
+                    else
+                    {
+                        Database.myreader.Close();
+                        Utility.CheckStoreInwardNo("PO Without Indent Import", textStoreInwards.Text, condition);
+                    }
+                    Database.myreader.Close();
+                    dataGrid1.DataMember = "myDT";
+                    dataGrid1.DataSource = ds;
+                    Database.Closeconnection();
+                    dateBLDate.Text = BLDate;
+                    comboReport.Text = Reportname;
+
+                    for (int i = 0; i < checkedListBox1.Items.Count; i++)
+                    {
+                        checkedListBox1.SetItemChecked(i, true);
+                    }
+                    //////////////////////////////////
+                    try
+                    {
+                        if (Database.OpenConnection(Utility.MaterialConnectionString))
+                        {
+                            if (btnUpdate.Enabled == true)
+                            {
+                                ArrRate.Clear();
+                                Database.myreader = Database.GetExecuteReaderCommand("select * from Vw_StoreInwards where SrNo = '"
+                                          + textStoreInwards.Text + "'");
+                                while (Database.myreader.Read())
+                                    ArrRate.Add(Database.myreader["Rate"].ToString());
+                                Database.myreader.Close();
+                                Database.Closeconnection();
+                            }
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        ErrorMessageBox.Show(ex);
+                    }
+                    //////////////////////////////
+                }
+            }
+            catch (Exception ex)
+            {
+                btnSave.Enabled = true;
+                btnUpdate.Enabled = false;
+                ErrorMessageBox.Show(ex);
+            }
+        }
+
+        private void textStoreInwards_MouseDoubleClick_1(object sender, MouseEventArgs e)
+        {
+            ReadData(false);
+        }
+
+        private void btnUpdate_Click_1(object sender, EventArgs e)
+        {
+            ArmRollPass("update");
+            if (!mmCommonFunction.IsMSMEValidate(comboPartyName.Text))
+            {
+                MessageBox.Show("Please Update MSME Option in Vendor Master");
+                return;
+            }
+            #region Check with Already Accounting Entry done for Job-In Or Not
+            if (Database.OpenConnection(Utility.MaterialConnectionString))
+            {
+                string strsql = "select COUNT(*) from ( select StoreInwardNo from PurchaseVoucher where StoreInwardNo='" + textStoreInwards.Text +
+                    "' and companyname='" + comboCompanyName.Text + "' " +
+                    " union select inwardno from Journal where  companyname='" + comboCompanyName.Text + "' AND InwardNo='" + textStoreInwards.Text + "') A ";
+                int reccount = (int)Database.GetExecuteNonQueryCommand_retrun(strsql);
+                if (reccount > 0)
+                {
+                    MessageBox.Show("Accounting Entry is already Done.\nYou can't change MRN Entry");
+                    return;
+                }
+            }
+            #endregion
+            #region 21.08.2020
+            if (Database.OpenConnection(Utility.MaterialConnectionString))
+            {
+                if (txt_G_Inw_No.Text.Length == 0)
+                {
+                    MessageBox.Show("Please Enter Gate Inward No ");
+                    return;
+                }
+                //Check with Entered Gate Inwards No 
+                string GIWNo = Convert.ToString(Database.GetExecuteNonQueryCommand_retrun("Select Gate_Inward_No from StoreInwardsPayment where Srno='"
+                    + textStoreInwards.Text + "'"));
+                if (GIWNo.ToString().ToLower() != txt_G_Inw_No.Text.ToLower())
+                {
+                    int rec = Convert.ToInt32(Database.GetExecuteNonQueryCommand_retrun("Select Count(*) from StoreInwardsPayment where Gate_Inward_No='" + txt_G_Inw_No.Text
+                        + "' and CompanyName='" + comboCompanyName.Text + "' and sysdate between '" + AccountCommonFunction.StartYear(comboYear.Text, "Fromdate").ToString("yyyy-MM-dd")
+                        + "' and Getdate()"));
+                    if (rec > 0)
+                    {
+                        MessageBox.Show("Gate Inward No : " + txt_G_Inw_No.Text + "  is already enterd for current financial year.");
+                        return;
+                    }
+                }
+            }
+            #endregion
+            #region Check for Approval Of PO 13.06.2020
+            for (int i = 0; i < checkedListBox1.CheckedItems.Count; i++)
+            {
+                string pono = checkedListBox1.CheckedItems[i].ToString();
+                int rec = Convert.ToInt32(Database.GetExecuteNonQueryCommand_retrun("Select count(*) from PurchasePayment where PoSignal='#' and PurchaseCode='" + pono + "'"));
+                if (rec > 0)
+                {
+                    MessageBox.Show("PO : " + pono + " is not approved");
+                    return;
+                }
+            }
+            #endregion
+            #region Check for HSnCode
+            for (int i = 0; i < TotalItemCount; i++)
+            {
+                if (dataGrid1[i, 0].ToString() == "True")
+                {
+                    #region check with HSN and Netwt 27.09.2021
+                    using (System.Data.SqlClient.SqlConnection con = new System.Data.SqlClient.SqlConnection(Utility.MaterialConnectionString))
+                    {
+                        con.Open();
+                        string str = "select isNull(hsncode,''),deptt from item where itemcode = '" +
+                       dataGrid1[i, 2].ToString() + "' and companyname ='" + comboCompanyName.Text + "'";
+
+                        System.Data.SqlClient.SqlCommand command = new System.Data.SqlClient.SqlCommand(str, con);
+                        System.Data.SqlClient.SqlDataReader reader = command.ExecuteReader();
+                        if (reader.Read())
+                        {
+                            string st = Convert.ToString(reader[0]);
+                            double Netwt = Utility.SafeConvertToDouble(dataGrid1[i, 23]);
+
+                            if (st.Length == 0)
+                            {
+                                MessageBox.Show("Please mention HSN Code in Item :-" + dataGrid1[i, 1].ToString());
+                                return;
+                            }
+                            if (st != dataGrid1[i, 24].ToString())
+                            {
+                                ds.Tables["myDT"].Rows[i]["hsncode"] = st;
+                            }
+                            if (Netwt == 0)
+                            {
+                                string deptt = Convert.ToString(reader[1]).ToLower();
+                                if (deptt == "rm" || deptt == "SF" || deptt == "FG" || deptt == "RM Consumables")
+                                {
+                                    MessageBox.Show("Please Enter Netwt for Selected Item");
+                                    return;
+                                }
+
+                            }
+                        }
+                    }
+                    #endregion
+                    //string st = Convert.ToString(Database.GetExecuteNonQueryCommand_retrun("select isNull(hsncode,'') from item where itemcode = '" +
+                    //    dataGrid1[i, 2].ToString() + "' and companyname ='" + comboCompanyName.Text + "'"));
+                    //if (st.Length == 0)
+                    //{
+                    //    MessageBox.Show("Please mention HSN Code in Item :-" + dataGrid1[i, 1].ToString());
+                    //    return;
+                    //}
+                    //else
+                    //{
+                    //    if (st != dataGrid1[i, 24].ToString())
+                    //    {
+                    //        ds.Tables["myDT"].Rows[i]["hsncode"] = st;
+                    //    }
+                    //}
+                }
+            }
+            #endregion
+            #region Bill date lock as per Voucher Type Lock In Accounts,14.09.2020 Remove check as required to allow entry in Bill Date
+            //if (!Utility.CheckAccountVoucherDateFreeze(dateTimeBill.Value, comboCompanyName.Text, "Purchase"))
+            //{
+            //    MessageBox.Show("This Bill date freezed");
+            //    dateTimeBill.Focus();
+            //    return;
+            //}
+            #endregion
+            bool isavail = false;
+            int VenCnt = mmCommonFunction.VendorLedgerName(comboPartyName.Text, comboCompanyName.Text, dateTimePicker1.Value);
+            if (VenCnt == 0)
+            {
+                MessageBox.Show("No Account Ledger Found for this Vendor.\nPlease Ask Account Dept to create Ledger for this Vendor");
+                return;
+            }
+            bool isAllow = false;
+            diff();
+
+            if (textBillAmount.Text != "0")
+            {
+                if (!IsDiff)
+                    MessageBox.Show("Negative Differance Amount Is not allowed.");
+                else
+                    isAllow = true;
+
+                if (TxtEwayNo.Text.Length == 0 && Utility.SafeConvertToDouble(textBillAmount.Text) >= 50000 && dateTimePicker1.Value >= Convert.ToDateTime("2018-02-01 00:00:00"))
+                {
+                    MessageBox.Show("Please Enter E-Way No.");
+                    return;
+                }
+            }
+
+            else if (textBillAmount.Text == "0")
+            {
+                isAllow = true;
+            }
+
+            if (isAllow)
+            {
+
+                if (Database.OpenConnection(Utility.MaterialConnectionString))
+                {
+
+                    Database.myreader = Database.GetExecuteReaderCommand("select * from storeinwardspayment where partyname = '"
+                           + comboPartyName.Text + "' and dbo.ufn_TrimLeadingCharacters(dbo.ufn_TrimTrailingCharacters(Rtrim(Ltrim(billno)),'.'),'0') = '" + textBillNo.Text + "' and yr = '"
+                           + comboYear.Text + "'");
+                    if (Database.myreader.Read())
+                    {
+                        MessageBox.Show("Bill No is already inwarded,Please mention anothere BillNo");
+                        isavail = true;
+                    }
+                    Database.myreader.Close();
+
+                    if (!isavail)
+                    {
+                        Database.myreader = Database.GetExecuteReaderCommand("select * from storeinwardspayment where partyname = '"
+                            + comboPartyName.Text + "' and dbo.ufn_TrimLeadingCharacters(dbo.ufn_TrimTrailingCharacters(Rtrim(Ltrim(challanno)),'.'),'0') = '" + textChallanNo.Text + "'");
+                        if (Database.myreader.Read())
+                        {
+                            MessageBox.Show("Challan No is already inwarded,Please mention anothere ChallanNo");
+                            isavail = true;
+                        }
+                        Database.myreader.Close();
+                    }
+
+                }
+                if (!isavail)
+                {
+                }
+                #region 14.09.2020 Remove check as required to allow entry in Bill Date
+                //else if (dateTimeBill.Value >= dateTimePicker1.Value.AddDays(70) || dateTimeBill.Value <= dateTimePicker1.Value.AddDays(-70))
+                //{
+                //    MessageBox.Show("Pl fill proper bill date");
+                //}
+                #endregion
+                else if (dateTimeChallan.Value >= dateTimePicker1.Value.AddDays(70) || dateTimeChallan.Value <= dateTimePicker1.Value.AddDays(-70))
+                {
+                    MessageBox.Show("Pl fill proper Challan date");
+                }
+                else if (textSpDutyName.Text == "" && Convert.ToDouble(textSpDutyAmount.Text) > 0)
+                {
+                    MessageBox.Show("Pl enter spceial duty name");
+                }
+                else if (IsNumeric(textRoundOff.Text) == false)
+                    MessageBox.Show("Please enter  proper round off value");
+
+                else
+                {
+
+                    bool isoverqty = false;
+                    string BLDate = "";
+                    if (dateBLDate.Checked)
+                        BLDate = dateBLDate.Value.ToShortDateString();
+                    else
+                        BLDate = "";
+                    try
+                    {
+                        for (int i = 0; i < ArrItemCode.Count; i++)
+                        {
+                            if (!isoverqty)
+                            {
+
+                                double DiffrenceChallanQty = 0;
+                                double DiffrenceRecdQty = 0;
+                                double DifferenceAcceptedQty = 0;
+                                if (Database.OpenConnection(Utility.MaterialConnectionString))
+                                {
+                                    Database.myreader = Database.GetExecuteReaderCommand("select ChallanQty,RecdQty,AcceptedQty from StoreInwards where Itemcode = '"
+                                        + ArrItemCode[i].ToString() + "' and srno = '" + textStoreInwards.Text + "'");
+                                    if (Database.myreader.Read())
+                                    {
+                                        DiffrenceChallanQty = Convert.ToDouble(dataGrid1[i, 6]) - Convert.ToDouble(Database.myreader["ChallanQty"].ToString());
+                                        DiffrenceRecdQty = Convert.ToDouble(dataGrid1[i, 7]) - Convert.ToDouble(Database.myreader["RecdQty"].ToString());
+                                        DifferenceAcceptedQty = Convert.ToDouble(dataGrid1[i, 8]) - Convert.ToDouble(Database.myreader["AcceptedQty"].ToString());
+                                    }
+                                    Database.myreader.Close();
+
+                                    dataGrid1[i, 5] = Convert.ToDouble(dataGrid1[i, 5]) - DifferenceAcceptedQty;
+                                    #region Check with Item's Tolerance variable for Tolerance limit check by raj 17-12-2019
+                                    double dblTolerance = mmCommonFunction.ItemTolerance(dataGrid1[i, 2].ToString(), comboCompanyName.Text);
+                                    if (((Convert.ToDouble(dataGrid1[i, 5]) + Convert.ToDouble(dataGrid1[i, 8])) + (Convert.ToDouble(dataGrid1[i, 4]) * dblTolerance)) <
+                                        Convert.ToDouble(dataGrid1[i, 8]))
+                                    {
+                                        isoverqty = true;
+                                    }
+                                    #endregion
+                                    //if (((Convert.ToDouble(dataGrid1[i, 5]) + Convert.ToDouble(dataGrid1[i, 8])) + (Convert.ToDouble(dataGrid1[i, 4]) * .1)) < Convert.ToDouble(dataGrid1[i, 8]))
+                                    //    isoverqty = true;
+                                    if (isoverqty)
+                                    {
+                                        MessageBox.Show("Accepted Qty is more than Pending Qty");
+                                    }
+
+                                    else
+                                    {
+                                        Database.BeginTransaction();
+                                        //StockInHand = GetStock_Item(dataGrid1[i, 2].ToString());
+                                        //StockInHand = StockInHand + DifferenceAcceptedQty;
+                                        PostMRNQty(dataGrid1[i, 2].ToString(), DifferenceAcceptedQty, dataGrid1[i, 11].ToString());
+
+                                        string PurchaseCodeNo = "";
+                                        //Update value in Purchase Order
+                                        for (int k = 0; k < checkedListBox1.Items.Count; k++)
+                                        {
+                                            PurchaseCodeNo = "";
+                                            Database.myreader = Database.GetExecuteReaderCommand("select orderno from Vw_PurchaseInvoice where  Itemcode = '"
+                                                                                + dataGrid1[i, 2].ToString() + "' and orderno = '"
+                                                                                + checkedListBox1.Items[k].ToString()
+                                                                                + "'");
+                                            if (Database.myreader.Read())
+                                                PurchaseCodeNo = Database.myreader[0].ToString();
+                                            Database.myreader.Close();
+
+                                            if (PurchaseCodeNo != "")
+                                            {
+                                                UpdatePendingQty_FinalQuotation_Itemcode(PurchaseCodeNo, Convert.ToDouble(dataGrid1[i, 5]), ArrItemCode[i].ToString());
+                                                break;
+                                            }
+                                            else
+                                            {
+                                                Database.myreader = Database.GetExecuteReaderCommand("select OrderNo from Vw_PurchaseInvoice where  Itemcode = '"
+                                                        + dataGrid1[i, 2].ToString() + "' and OrderNo = '" + checkedListBox1.Items[k].ToString() + "'");
+                                                if (Database.myreader.Read())
+                                                    PurchaseCodeNo = Database.myreader[0].ToString();
+                                                Database.myreader.Close();
+                                                if (PurchaseCodeNo != "")
+                                                {
+                                                    UpdatePendingQty_FinalQuotation_Itemcode(PurchaseCodeNo, Convert.ToDouble(dataGrid1[i, 5]), ArrItemCode[i].ToString());
+                                                    break;
+                                                }
+                                            }
+                                        }
+
+                                        double DiscPer = 0;
+                                        double TotalRates = 0;
+                                        ArrayList ArrDisAMt = new ArrayList();
+                                        for (int j = 0; j < ArrItemCode.Count; j++)
+                                        {
+                                            double DiscAmt = 0;
+                                            if (dataGrid1[j, 0].ToString() == "True")
+                                            {
+                                                DiscPer = 0;
+                                                //Database.myreader = Database.GetExecuteReaderCommand("select Discount from Vw_PurchaseOrder where Purchasecode = '"
+                                                //    + dataGrid1[j, 14].ToString() + "' and Itemcode = '" + dataGrid1[j, 2].ToString() + "'");
+                                                //if (Database.myreader.Read())
+                                                //    DiscPer = Convert.ToDouble(Database.myreader[0].ToString());
+                                                //Database.myreader.Close();
+
+                                                DiscAmt = 0;
+                                                if (DiscPer > 0)
+                                                    DiscAmt = ((Convert.ToDouble(ArrRate[j]) * DiscPer) / 100);
+                                                TotalRates += (Convert.ToDouble(ArrRate[j]) - DiscAmt) * Convert.ToDouble(dataGrid1[j, 8].ToString());
+
+                                            }
+                                            ArrDisAMt.Add(DiscAmt.ToString());
+                                        }
+
+                                        Database.myreader = Database.GetExecuteReaderCommand("select Discount from Vw_PurchaseOrder where Purchasecode = '"
+                                                       + PurchaseCodeNo + "' and Itemcode = '" + dataGrid1[i, 2].ToString() + "'");
+                                        while (Database.myreader.Read())
+                                            DiscPer = Convert.ToDouble(Database.myreader[0].ToString());
+                                        Database.myreader.Close();
+
+                                        //int StoreinwardsIndex = 0;
+                                        //Database.myreader = Database.GetExecuteReaderCommand("select SIIndex from storeinwards where srno = '"
+                                        //               + textStoreInwards.Text + "'");
+                                        //while (Database.myreader.Read())
+                                        //    StoreinwardsIndex = Convert.ToInt32(Database.myreader[0].ToString());
+                                        //Database.myreader.Close();
+
+
+                                        double TotalRate = Convert.ToDouble(ArrRate[i]);
+                                        double ExciseAmt = 0;
+                                        // double VatAmt = 0;
+
+                                        double BillAmount = Convert.ToDouble(textBillAmount.Text);
+                                        BillAmount = BillAmount - Convert.ToDouble(textInwardExciseAmt.Text)
+                                                                - Convert.ToDouble(textInwardEduCessAmt.Text)
+                                                                - Convert.ToDouble(textInwardHiEduAmt.Text)
+                                                                - Convert.ToDouble(textAdditionalDuty.Text);
+
+                                        string ReturnApplicable = "";
+                                        string CSTReturnApplicable = "";
+                                        Database.myreader = Database.GetExecuteReaderCommand("select returnapplicable,cstreturnapplicable from factoryinfo where name = '"
+                                         + comboCompanyName.Text + "'");
+                                        if (Database.myreader.Read())
+                                        {
+                                            ReturnApplicable = Database.myreader[0].ToString();
+                                            CSTReturnApplicable = Database.myreader[1].ToString();
+                                        }
+                                        Database.myreader.Close();
+
+                                        if (ReturnApplicable == "VAT" && ReturnApplicable == comboInwardTypeAmt.Text)
+                                            BillAmount = BillAmount - Convert.ToDouble(textInwardVatAmt.Text)
+                                              - Convert.ToDouble(textInwardAddVatAmt.Text);
+                                        else if (CSTReturnApplicable == "CST" && CSTReturnApplicable == comboInwardTypeAmt.Text)
+                                            BillAmount = BillAmount - Convert.ToDouble(textInwardVatAmt.Text);
+
+                                        if (TotalRates > 0)
+                                            TotalRate = (BillAmount * (Convert.ToDouble(ArrRate[i].ToString()) - Convert.ToDouble(ArrDisAMt[i].ToString()))) / TotalRates;
+
+                                        if (Database.GetExecuteNonQueryCommand("update StoreInwards set  Unit = '" + dataGrid1[i, 3].ToString()
+                                                        + "',OrderQty = " + dataGrid1[i, 4].ToString()
+                                                        + ",PendingQty = " + dataGrid1[i, 5].ToString()
+                                                        + ",ChallanQty = " + dataGrid1[i, 6].ToString()
+                                                        + ",RecdQty = " + dataGrid1[i, 7].ToString()
+                                                        + ",AcceptedQty = " + dataGrid1[i, 8].ToString()
+                                                        + ",Purpose ='" + dataGrid1[i, 9].ToString()
+                                                        + "',Remarks = '" + dataGrid1[i, 10].ToString()
+                                                        + "',ExciseAmt = " + ExciseAmt
+                                                        + ",amount = " + TotalRate
+                                                        + ",Rate = " + dataGrid1[i, 12].ToString()
+                                                        + ",Qtypcs = " + dataGrid1[i, 16].ToString()
+                                                        + ",advlicenseno = '" + dataGrid1[i, 15].ToString()
+                                                        + "',CGSTPer = " + dataGrid1[i, 17].ToString()
+                                                        + ",CGSTAmount = " + dataGrid1[i, 18].ToString()
+                                                        + ",SGSTPer = " + dataGrid1[i, 19].ToString()
+                                                        + ",SGSTAmount = " + dataGrid1[i, 20].ToString()
+                                                        + ",IGSTPer = " + dataGrid1[i, 21].ToString()
+                                                        + ",IGSTAmount = " + dataGrid1[i, 22].ToString()
+                                                        + ",NetWT= " + dataGrid1[i, 23].ToString()
+                                                        + ",hsncode= " + dataGrid1[i, 24].ToString()
+                                                        + " where Itemcode = '" + ArrItemCode[i].ToString() + "' and srno = '" +
+                                                        textStoreInwards.Text + "'"))
+                                        {
+                                            if (i == ArrItemCode.Count - 1)
+                                            {
+
+                                                string TaxInvoice = "no";
+                                                string FormToIssue = "no";
+                                                string TypeofForm = "";
+                                                string FormNo = "";
+                                                string dateForm = "";
+                                                if (checkTaxInvoice.Checked)
+                                                    TaxInvoice = "yes";
+                                                if (checkFormToIssue.Checked)
+                                                {
+                                                    FormToIssue = "yes";
+                                                    TypeofForm = comboTypeofForm.Text;
+                                                    FormNo = textFormNo.Text;
+                                                    dateForm = dateTimeForm.Value.ToShortDateString();
+                                                }
+
+                                                if (Database.GetExecuteNonQueryCommand("update StoreInwardsPayment set DorOfBill = '" + textDorOfBill.Text
+                                                                                   + "',VehicalNo = '" + textVehicalNo.Text
+                                                                                   + "',BillNo = '" + textBillNo.Text
+                                                                                   + "',TransportName = '" + comboTransportName.Text
+                                                                                   + "',LRNoDate = '" + textLRNoDate.Text
+                                                                                   + "',ChallanNo = '" + textChallanNo.Text
+                                                                                   + "',MRNO = '" + textMRNo.Text
+                                                                                   + "',Other = '" + textOther.Text
+                                                                                   + "',Remarks = '" + textRemarks.Text
+                                                                                   + "',ChallanDate = '" + dateTimeChallan.Value.ToString("yyyy-MM-dd")
+                                                                                   + "', Frieght = " + textFrieght.Text
+                                                                                   + ",PkgFwd = " + textPkg.Text
+                                                                                   + ",OtherChg = " + textOtherCharge.Text
+                                                                                   + ",BillAmount = " + textBillAmount.Text
+                                                                                   + ",ExcisePerc = " + textInwardExcisePer.Text
+                                                                                   + ",EduCessPerc = " + textInwardEduCessPer.Text
+                                                                                   + ",HiEduCessPerc = " + textInwardHiEduPer.Text
+                                                                                   + ",VatPerc = " + textInwardVatPer.Text
+                                                                                   + ",AddVatPerc= " + textInwardAddVatPer.Text
+                                                                                   + ",ExciseAmount = " + textInwardExciseAmt.Text
+                                                                                   + ",HiEduCessAmount =" + textInwardHiEduAmt.Text
+                                                                                   + ",EduCessAmount = " + textInwardEduCessAmt.Text
+                                                                                   + ",VatAmount = " + textInwardVatAmt.Text
+                                                                                   + ",AddVatAmount = " + textInwardAddVatAmt.Text
+                                                                                   + ",InwardVatType = '" + comboInwardType.Text
+                                                                                   + "',DiscAmt = " + textDiscAmt.Text
+                                                                                   + ",DiscAmt1 = " + textDisc1Amt.Text
+                                                                                   + ",InsuranceAmt = " + textInsuranceAmount.Text
+                                                                                   + ",SpDutyName = '" + textSpDutyName.Text
+                                                                                   + "',SpDutyAmt = " + textSpDutyAmount.Text
+                                                                                   + ",Suppliername ='" + comboPartyName.Text.Trim()
+                                                                                   + "',Note = '" + textNote.Text
+                                                                                   + "',BatchNo = '" + textBatchNo.Text
+                                                                                   + "',Deptt = '" + comboDeptt.Text
+                                                                                   + "',BillDate = '" + dateTimeBill.Value.ToString("yyyy-MM-dd")
+                                                                                   + "',TaxInvoice = '" + TaxInvoice
+                                                                                   + "',FormToissue = '" + FormToIssue
+                                                                                   + "',Typeofform = '" + TypeofForm
+                                                                                   + "',FormNo = '" + FormNo
+                                                                                   + "',FormDate = '" + dateForm
+                                                                                   + "',BillofLadingNumber = '" + textBillofLadingNumber.Text
+                                                                                   + "',BillofEntryNumber = '" + textBillofEntryNumber.Text
+                                                                                   + "',FOBValue = '" + textFOBValue.Text
+                                                                                   + "',CIFValue = '" + textCIFValue.Text
+                                                                                   + "',AdditionalDuty = " + textAdditionalDuty.Text
+                                                                                   + ",Servicetax = " + textServiceTax.Text
+                                                                                   + ",ExpenseHead = '"
+                                                                                   + comboExpenseHead.Text + "',Paymentterms = '"
+                                                                                  + comboPaymentTerms.Text + "',BLDate = '" + BLDate + "',roundoff="
+                                                                                  + textRoundOff.Text + ",Gate_Inward_No='" + txt_G_Inw_No.Text
+                                                                                  + "',Gate_Inward_Date='" + dtp_G_Inw_Date.Value
+                                                                                  + "',EWayNo='" + TxtEwayNo.Text + "',EWayDt='" + dtpEway.Value + "',"
+                                                                                  + " TDSAmt=" + Utility.SafeConvertToDouble(txtTDS.Text)
+                                                                                  + " where Srno = '" + textStoreInwards.Text + "'"))
+                                                {
+                                                    Database.GetExecuteNonQueryCommand("update storeinwardspayment set BLDate = Null where srno = '"
+                                                       + textStoreInwards.Text + "' and BLdate = '01/01/1900' ");
+                                                    MessageBox.Show("StoreInwards " + textStoreInwards.Text + " is successfully updated");
+                                                }
+                                            }
+
+                                        }
+                                        Database.CommitTransaction();
+                                        //DebitNote(textStoreInwards.Text, StoreinwardsIndex);
+
+                                        Database.Closeconnection();
+
+                                        Utility.UserInformation("Update ", "Inwards No is Updated for this Inwards " + textStoreInwards.Text
+                                        + "against purchase order " + PurchaseCodeNo);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Database.RollBackTransaction();
+                        ErrorMessageBox.Show(ex);
+                    }
+                }
+            }
+        }
+        private void toolStripButton1_Click_1(object sender, EventArgs e)
+        {
+            TabClass.OpenForm(new frmPrintStoreInwards(textStoreInwards.Text));
+        }
+
+        private void toolStripButton2_Click_1(object sender, EventArgs e)
+        {
+            TabClass.OpenForm(new frmPrintMRN(textMRNo.Text));
+        }
+
+        private void btnDelete_Click(object sender, EventArgs e)
+        {
+            ArmRollPass("delete");
+            try
+            {
+                if (!mmCommonFunction.IsMSMEValidate(comboPartyName.Text))
+                {
+                    MessageBox.Show("Please Update MSME Option in Vendor Master");
+                    return;
+                }
+                for (int i = 0; i < ArrItemCode.Count; i++)
+                {
+
+                    double DiffrenceChallanQty = 0;
+                    double DiffrenceRecdQty = 0;
+                    double DiffAcceptedQty = 0;
+                    if (Database.OpenConnection(Utility.MaterialConnectionString))
+                    {
+                        Database.myreader = Database.GetExecuteReaderCommand("select * from StoreInwards where Itemcode = '"
+                            + ArrItemCode[i].ToString() + "' and srno = '" + textStoreInwards.Text + "'");
+                        if (Database.myreader.Read())
+                        {
+                            DiffrenceChallanQty = 0 - Convert.ToDouble(Database.myreader["ChallanQty"].ToString());
+                            DiffrenceRecdQty = 0 - Convert.ToDouble(Database.myreader["RecdQty"].ToString());
+                            DiffAcceptedQty = 0 - Convert.ToDouble(Database.myreader["AcceptedQty"].ToString());
+                        }
+                        Database.myreader.Close();
+
+                        dataGrid1[i, 5] = Convert.ToDouble(dataGrid1[i, 5]) - DiffAcceptedQty;
+
+                        //StockInHand = GetStock_Item(dataGrid1[i, 2].ToString());
+                        //StockInHand = StockInHand + DiffAcceptedQty;
+                        PostMRNQty(dataGrid1[i, 2].ToString(), DiffAcceptedQty, dataGrid1[i, 11].ToString());
+                        //Update value in Purchase Order
+
+                        string PurchaseCodeNo = "";
+                        //Update value in Purchase Order
+                        for (int k = 0; k < checkedListBox1.Items.Count; k++)
+                        {
+                            PurchaseCodeNo = "";
+                            Database.myreader = Database.GetExecuteReaderCommand("select orderno from Vw_PurchaseInvoice where  Itemcode = '"
+                                                                + dataGrid1[i, 2].ToString() + "' and orderno = '"
+                                                                + checkedListBox1.Items[k].ToString()
+                                                                + "'");
+                            if (Database.myreader.Read())
+                                PurchaseCodeNo = Database.myreader[0].ToString();
+                            Database.myreader.Close();
+
+                            if (PurchaseCodeNo != "")
+                            {
+                                UpdatePendingQty_FinalQuotation_Itemcode(PurchaseCodeNo, Convert.ToDouble(dataGrid1[i, 5]), ArrItemCode[i].ToString());
+                                break;
+                            }
+                        }
+
+                        UpdatePendingQty_FinalQuotation_Itemcode(PurchaseCodeNo, Convert.ToDouble(dataGrid1[i, 5]), ArrItemCode[i].ToString());
+
+                    }
+                }
+
+                if (Database.OpenConnection(Utility.MaterialConnectionString))
+                {
+                    Database.GetExecuteNonQueryCommand("delete from storeinwards where srno = '" + textStoreInwards.Text + "'");
+                    if (Database.GetExecuteNonQueryCommand("delete from storeinwardspayment where srno = '" + textStoreInwards.Text + "'"))
+                        MessageBox.Show("Inwards No " + textStoreInwards.Text + " is deleted successfully");
+                    Database.Closeconnection();
+                }
+                Utility.UserInformation("Delete", "Inwards No " + textStoreInwards.Text + " is deleted");
+            }
+            catch (Exception ex)
+            {
+                ErrorMessageBox.Show(ex);
+            }
+        }
+
+        private void btnInit_Click_1(object sender, EventArgs e)
+        {
+            dt.Rows.Clear();
+            textNote.Text = "";
+            textInsuranceAmount.Text = "0";
+            comboPaymentTerms.Text = "";
+            textInwardHiEduAmt.Text = "0";
+            textInwardHiEduPer.Text = "0";
+            textInwardEduCessPer.Text = "0";
+            textInwardEduCessAmt.Text = "0";
+            textInwardExciseAmt.Text = "0";
+            textInwardExcisePer.Text = "0";
+            textInwardVatAmt.Text = "0";
+            textInwardVatPer.Text = "0";
+            textRoundOff.Text = "0";
+            textInwardAddVatAmt.Text = "0";
+            textInwardAddVatPer.Text = "0";
+            textDiscAmt.Text = "0";
+            textDisc1Amt.Text = "0";
+            textBillAmount.Text = "0";
+            textFrieght.Text = "0";
+            textSpDutyName.Text = "";
+            textSpDutyAmount.Text = "0";
+            textRemarks.Text = "";
+            checkFormToIssue.Checked = false;
+            checkTaxInvoice.Checked = false;
+            comboTypeofForm.Text = "";
+            textFormNo.Text = "";
+
+            textDorOfBill.Text = "";
+            comboDeptt.Text = "";
+            textBatchNo.Text = "";
+            textLRNoDate.Text = "";
+            textBillNo.Text = "";
+            textRemarks.Text = "";
+
+            textVehicalNo.Text = "";
+            textChallanNo.Text = "";
+            comboTransportName.Text = "";
+            comboExpenseHead.Text = "";
+
+            txt_G_Inw_No.Text = "";
+            dtp_G_Inw_Date.Value = DateTime.Today;
+            TxtEwayNo.Text = "";
+            dtpEway.Value = DateTime.Today;
+            comboPartyName.Text = "";
+            IsPurchaseRegister = false;
+            btnDelete.Enabled = false;
+            btnUpdate.Enabled = false;
+            btnSave.Enabled = true;
+            DtChallanQty.ReadOnly = false;
+            DtRecdQty.ReadOnly = false;
+            DtAccptedQty.ReadOnly = false;
+            if (Database.OpenConnection(Utility.MaterialConnectionString))
+            {
+                comboPartyName.Items.Clear();
+                Database.myreader = Database.GetExecuteReaderCommand("select firmname from Vendor where isnull(IsClosed,0)=0 order by firmname");
+                while (Database.myreader.Read())
+                    comboPartyName.Items.Add(Database.myreader[0].ToString());
+                Database.myreader.Close();
+            }
+
+        }
+
+        private void toolStripButton3_Click(object sender, EventArgs e)
+        {
+            TabClass.OpenForm(new frmPrintMRNwithPO());
+        }
+
+        private void comboItemName_SelectedIndexChanged(object sender, EventArgs e)
+        {
+            try
+            {
+                checkedListBox1.Items.Clear();
+                dt.Rows.Clear();
+                if (Database.OpenConnection(Utility.MaterialConnectionString))
+                {
+                    Database.myreader = Database.GetExecuteReaderCommand("select distinct(purchasecode) from  vw_purchaseorder where  Companyname = '"
+                        + comboCompanyName.Text + "' and firmname = '" + comboPartyName.Text + "' and ItemDesc = '"
+                        + comboItemName.Text + "' and purchasecode like '%"
+                        + comboYear.Text + "%' order by purchasecode");
+                    while (Database.myreader.Read())
+                        checkedListBox1.Items.Add(Database.myreader["PurchaseCode"].ToString());
+                    Database.myreader.Close();
+                    Database.Closeconnection();
+                }
+
+            }
+            catch (Exception ex)
+            {
+                ErrorMessageBox.Show(ex);
+            }
+        }
+
+        private void toolStripButton4_Click(object sender, EventArgs e)
+        {
+            if (!FrmMain.IsCreateStoreinwards)
+                MessageBox.Show("you have no right to access Store Inwards");
+            else
+            {
+                TabClass.OpenForm(new frmStoreInwardsMultiPO());
+            }
+        }
+
+        private void toolStripButton5_Click(object sender, EventArgs e)
+        {
+            if (!FrmMain.IsCreateStoreinwards)
+                MessageBox.Show("you have no right to access Store Inwards");
+            else
+            {
+                TabClass.OpenForm(new frmStoreInwardsWithoutPO());
+            }
+        }
+
+        private void checkFormToIssue_CheckedChanged(object sender, EventArgs e)
+        {
+            if (checkFormToIssue.Checked)
+                groupFormtoissue.Visible = true;
+            else
+                groupFormtoissue.Visible = false;
+        }
+
+        private void comboCategory_SelectedIndexChanged(object sender, EventArgs e)
+        {
+            comboSubCategory.Items.Clear();
+            comboSubCategory.Text = "";
+
+            if (Database.OpenConnection(Utility.MaterialConnectionString))
+            {
+                string strsql = ("select distinct(subcategory) as subcategory from categorymaster where category = '" +
+                    comboCategory.Text + "' order by subcategory");
+                mmCommonFunction.Loadcombo(comboSubCategory, strsql, Utility.MaterialConnectionString);
+                Database.Closeconnection();
+            }
+            if (comboSubCategory.Items.Count > 0)
+                comboSubCategory.SelectedIndex = 0;
+
+        }
+
+        private void comboSubCategory_SelectedIndexChanged(object sender, EventArgs e)
+        {
+            comboReportType.Items.Clear();
+            comboReportType.Text = "";
+
+            if (Database.OpenConnection(Utility.MaterialConnectionString))
+            {
+                string strsql = ("select Reporttype from Categorymaster where subcategory = '"
+                + comboSubCategory.Text + "' and category = '" + comboCategory.Text + "' ");
+                mmCommonFunction.Loadcombo(comboReportType, strsql, Utility.MaterialConnectionString);
+                // Database.Closeconnection();
+            }
+            if (comboReportType.Items.Count > 0)
+                comboReportType.SelectedIndex = 0;
+        }
+
+        private void textBox2_TextChanged(object sender, EventArgs e)
+        {
+
+        }
+        private void diff()
+        {
+
+            double diffamount = 0;
+            double itemamount = 0;
+            IsDiff = false;
+            IsAllCkeck = false;
+            if (TotalItemCount == 0)
+                TotalItemCount = ArrItemCode.Count;
+            double itemValue = 0; //28.06.2021
+            double TDSAmt = 0;//28.06.2021
+            bool blnWaste = false;
+            if (Database.OpenConnection(Utility.MaterialConnectionString))
+            {
+                for (int i = 0; i < TotalItemCount; i++)
+                {
+                    if (dataGrid1[i, 0].ToString() == "True")
+                    {
+                        if (dataGrid1[i, 2].ToString().ToLower() == "WIP00031" ||
+                                      dataGrid1[i, 1].ToString().ToLower().Contains("wastage".ToLower()))
+                            blnWaste = true;
+
+                        // string PurchaseCodeNo = "";
+                        double TotalRates = 0;
+                        double DiscAmt = 0;
+                        ArrayList ArrDiscAmt = new ArrayList();
+                        for (int j = 0; j < TotalItemCount; j++)
+                        {
+                            DiscAmt = 0;
+                            if (dataGrid1[j, 0].ToString() == "True")
+                            {
+                                TotalRates += (Convert.ToDouble(ArrRate[j]) - DiscAmt) * Convert.ToDouble(dataGrid1[j, 8].ToString());
+                            }
+                            ArrDiscAmt.Add(DiscAmt.ToString());
+                        }
+                        DiscAmt = 0;
+                        double TotalRate = Convert.ToDouble(ArrRate[i]);
+                        //DiscAmt = 0;
+                        double BillAmount = Convert.ToDouble(textBillAmount.Text);
+                        BillAmount = BillAmount - Convert.ToDouble(textInwardExciseAmt.Text)
+                            - Convert.ToDouble(textInwardEduCessAmt.Text)
+                            - Convert.ToDouble(textInwardHiEduAmt.Text)
+                            - Convert.ToDouble(textAdditionalDuty.Text);
+
+                        string ReturnApplicable = "";
+                        string CSTReturnApplicable = "";
+                        Database.myreader = Database.GetExecuteReaderCommand("select returnapplicable,cstreturnapplicable from factoryinfo where name = '"
+                         + comboCompanyName.Text + "'");
+                        if (Database.myreader.Read())
+                        {
+                            ReturnApplicable = Database.myreader[0].ToString();
+                            CSTReturnApplicable = Database.myreader[1].ToString();
+                        }
+                        Database.myreader.Close();
+
+                        if (ReturnApplicable == "VAT" && ReturnApplicable == comboInwardTypeAmt.Text)
+                            BillAmount = BillAmount - Convert.ToDouble(textInwardVatAmt.Text)
+                              - Convert.ToDouble(textInwardAddVatAmt.Text);
+                        else if (CSTReturnApplicable == "CST" && CSTReturnApplicable == comboInwardTypeAmt.Text)
+                            BillAmount = BillAmount - Convert.ToDouble(textInwardVatAmt.Text);
+
+                        TotalRate = (BillAmount
+                                      * (Convert.ToDouble(ArrRate[i].ToString()) - Convert.ToDouble(ArrDiscAmt[i].ToString()))) / TotalRates;
+                        itemamount = itemamount + ((Convert.ToDouble(dataGrid1[i, 12]) - DiscAmt) * Convert.ToDouble(dataGrid1[i, 8]));
+
+                        itemValue += ((Convert.ToDouble(dataGrid1[i, 12]) - DiscAmt) * Convert.ToDouble(dataGrid1[i, 8]));
+                    }
+                }
+
+                if (textSpDutyName.Text.ToLower().Contains("tcs") || blnWaste)
+                    TDSAmt = 0;
+                else
+                    TDSAmt = mmCommonFunction.LoadTDSLedger(comboCompanyName.Text, comboPartyName.Text, itemValue, dateTimePicker1.Value);
+
+                //TDSAmt = mmCommonFunction.LoadTDSLedger(comboCompanyName.Text, comboPartyName.Text, itemValue, dateTimePicker1.Value);
+                if (btnUpdate.Enabled)
+                {
+                    if (TDSAmt > 0 && Utility.SafeConvertToDouble(txtTDS.Text) == 0)
+                    {
+                        DialogResult drs = MessageBox.Show("Do You Wants to Add TDS ?" + Prefix, "Store Inwards",
+                                                MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                        if (drs.CompareTo(DialogResult.No) == 0)
+                        {
+                            TDSAmt = 0;
+                        }
+                    }
+                }
+                txtTDS.Text = Math.Round(TDSAmt, FrmMain.ERPAmoutnDigit).ToString(); //- Utility.SafeConvertToDouble(txtTDS.Text)
+                diffamount = Math.Round(Convert.ToDouble(textBillAmount.Text) - (Convert.ToDouble(textFrieght.Text) + Convert.ToDouble(textRoundOff.Text) + itemamount
+                            + Convert.ToDouble(textPkg.Text) + Convert.ToDouble(textOtherCharge.Text)
+                            + Convert.ToDouble(textInwardExciseAmt.Text)
+                            + Convert.ToDouble(textInwardHiEduAmt.Text) + Convert.ToDouble(textInwardEduCessAmt.Text)
+                            + Convert.ToDouble(textInwardVatAmt.Text) + Convert.ToDouble(textInwardAddVatAmt.Text)
+                            + Convert.ToDouble(textInsuranceAmount.Text) + Convert.ToDouble(textSpDutyAmount.Text)
+                            + Convert.ToDouble(textAdditionalDuty.Text) + Convert.ToDouble(textServiceTax.Text))
+                            + Convert.ToDouble(textDiscAmt.Text) + Convert.ToDouble(textDisc1Amt.Text), 2);
+
+
+                if (diffamount > -1)
+                    IsDiff = true;
+                else
+                    IsDiff = false;
+
+                MessageBox.Show("Differece Amount is :  " + diffamount);
+            }
+        }
+
+        private void BtnDiffAmount_Click(object sender, EventArgs e)
+        {
+            try
+            {
+                diff();
+            }
+            catch (Exception ex)
+            {
+                ErrorMessageBox.Show(ex);
+            }
+        }
+
+        private void dateTimePicker1_ValueChanged(object sender, EventArgs e)
+        {
+            try
+            {
+                mmCommonFunction.LoadVendorUnlock(comboPartyName, comboCompanyName.Text, dateTimePicker1.Value);
+
+                if (btnUpdate.Enabled)
+                {
+                }
+                else
+                {
+                    DateTime dt = dateTimePicker1.Value;
+                    comboYear.Text = Utility.YRfromDate(dt);
+
+                    if (dtold.Date.DayOfWeek.ToString() != dt.Date.DayOfWeek.ToString())
+                    {
+                        PartyNameChange();
+                        dtold = dateTimePicker1.Value;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                ErrorMessageBox.Show(ex);
+            }
+        }
+        void PartyNameChange()
+        {
+            try
+            {
+                if (comboPartyName.Text.Length == 0) return;
+                textSupplierName.Text = comboPartyName.Text;
+                checkedListBox1.Items.Clear();
+                checkedListBox1.Text = "";
+                dt.Rows.Clear();
+                if (Database.OpenConnection(Utility.MaterialConnectionString))
+                {
+                    Database.myreader = Database.GetExecuteReaderCommand("select distinct(orderno) from  vw_purchaseinvoice where  buyername = '"
+                        + comboCompanyName.Text + "' and Orderdate <= '" + dateTimePicker1.Value.ToString("yyyy-MM-dd HH:mm:ss") + "' and BeneficiaryName = '"
+                        + comboPartyName.Text + "'   order by orderno desc");
+                    while (Database.myreader.Read())
+                        checkedListBox1.Items.Add(Database.myreader["orderno"].ToString());
+                    Database.myreader.Close();
+                    Database.Closeconnection();
+
+                    //    checkedListBox1.Items.Add("PIL/15-16/IMP/50");
+
+                }
+            }
+            catch (Exception ex)
+            {
+                ErrorMessageBox.Show(ex);
+            }
+        }
+
+
+
+        private void dateBLDate_ValueChanged(object sender, EventArgs e)
+        {
+            try
+            {
+                if (Database.OpenConnection(Utility.MaterialConnectionString))
+                {
+
+                    if (dateBLDate.Value.ToString() != "")
+                    {
+                        double exrate = 1;
+                        for (int i = 0; i < TotalItemCount; i++)
+                        {
+                            if (dataGrid1[i, 14].ToString() != "")
+                            {
+                                string currency = "";
+                                double rate = 0;
+
+                                //Database.myreader = Database.GetExecuteReaderCommand("select currency from Vw_PurchaseInvoice where orderno = '"
+                                //    + dataGrid1[i, 14].ToString() + "'");
+                                //if (Database.myreader.Read())
+                                //{
+                                //    currency = Database.myreader["currency"].ToString();
+                                //}
+                                //Database.myreader.Close();
+                                string strpur = "";
+                                strpur = "select UnitPrice,currency from PurchaseInvoiceItem where orderno = '"
+                                    + dataGrid1[i, 14].ToString() + "' and itemcode = '"
+                                    + dataGrid1[i, 2].ToString() + "'";
+                                strpur += "union select Rate,Currency from Vw_PurchaseOrder where  purchasecode = '"
+                                     + dataGrid1[i, 14].ToString() + "' and itemcode = '"
+                                    + dataGrid1[i, 2].ToString() + "'";
+
+                                Database.myreader = Database.GetExecuteReaderCommand(strpur);
+                                if (Database.myreader.Read())
+                                {
+                                    rate = Convert.ToDouble(Database.myreader["UnitPrice"].ToString());
+                                    currency = Database.myreader["currency"].ToString();
+                                }
+                                Database.myreader.Close();
+
+                                if (!chkExport.Checked)
+                                    Database.myreader = Database.GetExecuteReaderCommand("select Dollar,Pound,Euro from Despatch..currencyimport where ('" + dateBLDate.Value + "'  between sysdate and todate ) or ('" + dateBLDate.Value + "' >= sysdate and todate is NULL) ");
+                                else
+                                    Database.myreader = Database.GetExecuteReaderCommand("select Dollar,Pound,Euro from Despatch..currency where ('" + dateBLDate.Value + "'  between sysdate and todate ) or ('" + dateBLDate.Value + "' >= sysdate and todate is NULL) ");
+                                if (Database.myreader.Read())
+                                {
+                                    if (currency == "EURO")
+                                        exrate = Convert.ToDouble(Database.myreader[2].ToString());
+                                    else if (currency == "GBP")
+                                        exrate = Convert.ToDouble(Database.myreader[1].ToString());
+                                    else if (currency == "USD")
+                                        exrate = Convert.ToDouble(Database.myreader[0].ToString());
+                                    else
+                                        exrate = 1;
+                                }
+                                Database.myreader.Close();
+
+                                dataGrid1[i, 12] = Convert.ToString(exrate * rate);
+                                ArrRate[i] = Convert.ToString(exrate * rate);
+
+                            }
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                ErrorMessageBox.Show(ex);
+            }
+
+        }
+
+        private void dateTimeBill_ValueChanged(object sender, EventArgs e)
+        {
+
+        }
+        /// <summary>
+        /// MM_SI : Store Inwards tsbtnAttachment
+        /// </summary> 
+        /// <param name="sender"></param>
+        /// <param name="e"></param>
+        private void tsbtnAttachment_Click(object sender, EventArgs e)
+        {
+            if (this.textStoreInwards.Text.Length > 0)
+            {
+                Tools.DMSManager.OpenReference("MM_SI", string.Format("{0}/{1}/MM_SI/{2}",
+                    AccountCommonFunction.GetCompanyCode(this.comboCompanyName.Text),
+                    this.comboYear.Text,
+                    this.textStoreInwards.Text
+                    ));
+            }
+        }
+
+        private void comboPartyName_Leave(object sender, EventArgs e)
+        {
+            if (comboPartyName.Text.Length == 0) return;
+            PartyNameChange();
+        }
+
+        private void comboPartyName_SelectedIndexChanged(object sender, EventArgs e)
+        {
+            try
+            {
+                if (Database.OpenConnection(Utility.MaterialConnectionString))
+                {
+                    lblgstin.Text = "";
+                    string gstin = Convert.ToString(Database.GetExecuteNonQueryCommand_retrun("Select NewGSTNo from vendor where firmname='" + comboPartyName.Text + "'"));
+                    lblgstin.Text = "GSTIN: " + gstin;
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(ex.Message);
+            }
+        }
+
+        private void button3_Click_1(object sender, EventArgs e)
+        {
+            string pono = checkedListBox1.Items[checkedListBox1.SelectedIndex].ToString();
+            TabClass.OpenForm(new frmPrintPurchaseOrder(pono));
+        }
+
+        private void button1_Click(object sender, EventArgs e)
+        {
+            string pono = "";
+            for (int i = 0; i < checkedListBox1.CheckedItems.Count; i++)
+            {
+                pono += checkedListBox1.CheckedItems[i].ToString() + ",";
+            }
+            pono = pono.Substring(0, pono.Length - 1);
+            TabClass.OpenForm(new frmInwardCompletePO(pono, comboPartyName.Text));
+        }
+    }
+}

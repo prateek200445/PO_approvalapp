@@ -2,7 +2,8 @@
 // INVOICE-RULE COPY — do not compile next to original.
 // Replace frmDomesticInvoice.cs after review. Search tag: INVOICE-RULE
 //
-// RULE: when packing list is mapped, take those kg off Despatch Godown.
+// RULE: when packing list is mapped, take those kg off Despatch Godown
+// and move those packing-list rolls off Despatch. Removing the map puts both back.
 // THIS FILE: MINUS WareHouse.StkInHand on Despatch after MappPackingList insert.
 // On Update: PLUS old packing list back, then MINUS the new one.
 // Item.StkInHand not touched.
@@ -4044,6 +4045,23 @@ namespace ERP
                         + ",2) where CompanyName='" + company + "' and WarehouseName='Despatch Godown' and ItemCode='" + itemCode + "'");
                 }
             }
+            InvoiceRule_MoveDespatchRolls(company, inList, removeFromDespatch);
+        }
+
+        // INVOICE-RULE: warehouse kg already moved above. The made weight on the old card is left as it is.
+        // A new card row takes the packing-list rolls off Despatch, and puts them back when that map is removed.
+        private void InvoiceRule_MoveDespatchRolls(string company, string inList, bool removeFromDespatch)
+        {
+            string co = company.Replace("'", "''");
+            string fromGodown = removeFromDespatch ? "Despatch Godown" : "Invoiced";
+            string toGodown = removeFromDespatch ? "Invoiced" : "Despatch Godown";
+            string cameFromDespatch = removeFromDespatch ? "" : " AND a.vFromGodown='Despatch Godown'";
+            Database.GetExecuteNonQueryCommand("INSERT INTO Prod_RMD_InOut (vCompanyName,iQty,vFromGodown,vToGodown,vItemCode,vItemName,dSysdate,iActualGSM,iMeter,vUserName,vType,vCategory,vRollType,vStatus,fPendingQty,dModifyDate,oldstandno,newstandno,oldrackno,newrackno,IsNM,FGITEMCODE) "
+                + "SELECT a.vCompanyName,a.iQty,'" + fromGodown + "','" + toGodown + "',a.vItemCode,a.vItemName,GETDATE(),a.iActualGSM,a.iMeter,a.vUserName,a.vType,a.vCategory,a.vRollType,'Approved',a.fPendingQty,GETDATE(),a.oldstandno,a.newstandno,a.oldrackno,a.newrackno,a.IsNM,a.FGITEMCODE "
+                + "FROM Prod_RMD_InOut a WITH (NOLOCK) "
+                + "WHERE a.vCompanyName='" + co + "' AND a.vToGodown='" + fromGodown + "'" + cameFromDespatch + " "
+                + "AND a.vItemCode IN (SELECT RollNO FROM MISRollforDespatch WITH (NOLOCK) WHERE Companyname='" + co + "' AND PACKINGLISTNO IN ('" + inList + "')) "
+                + "AND a.iSrNo=(SELECT MAX(b.iSrNo) FROM Prod_RMD_InOut b WITH (NOLOCK) WHERE b.vCompanyName=a.vCompanyName AND b.vItemCode=a.vItemCode AND b.vType=a.vType)");
         }
     }
 }

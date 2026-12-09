@@ -1,11 +1,12 @@
 // =============================================================================
 // INVOICE-RULE COPY — do not compile next to original.
 // Replace FrmSmallBagBailForDespatch.cs after review. Search tag: INVOICE-RULE
-// THIS FILE: look up Small Bags WIP, minus Small Bag Godown, plus Despatch Godown (kg).
+// THIS FILE: minus the order's bag item from Small Bag Godown, plus that same bag on Despatch. Small Bags WIP is not touched.
 //
 // LINE MAP (this copy):
-//   298-300 after bale insert: minus Small Bag Godown, plus Despatch (Small Bags WIP)
-//   864 helper InvoiceRule_MoveWipToDespatch
+//   bag item comes from MarketingInvItem for the bail's marketing order
+//   after save: minus Small Bag Godown (bag item), plus Despatch (same bag item)
+//   helper InvoiceRule_MoveBagToDespatch
 // =============================================================================
 using System;
 using System.Collections.Generic;
@@ -253,7 +254,6 @@ namespace ERP
                 if (Validations())
                 {
                     bool isentry = false;
-                    double invoiceRuleKg = 0;
                     DialogResult drs;
                     string internalcompanyname = "";
                     if (checkBox1.Checked)
@@ -270,6 +270,26 @@ namespace ERP
                     }
                     if (drs.CompareTo(DialogResult.No) == 0)
                         return;
+
+                    Dictionary<string, double> bagKg = new Dictionary<string, double>();
+                    for (int i = 0; i < dataGridView1.Rows.Count - 1; i++)
+                    {
+                        if ((bool)dataGridView1.Rows[i].Cells["Column1"].FormattedValue == true)
+                        {
+                            string marketingOrdNo = Convert.ToString(dataGridView1.Rows[i].Cells[MarketingOrdNo.Index].FormattedValue);
+                            string bagItem = InvoiceRule_BagItemCode(marketingOrdNo);
+                            if (bagItem == "")
+                            {
+                                MessageBox.Show("Bag item was not found for order " + marketingOrdNo + ".");
+                                return;
+                            }
+                            double bailWt = Utility.SafeConvertToDouble(dataGridView1.Rows[i].Cells[BailWt.Index].Value);
+                            if (bagKg.ContainsKey(bagItem))
+                                bagKg[bagItem] += bailWt;
+                            else
+                                bagKg[bagItem] = bailWt;
+                        }
+                    }
 
                     if (Database.OpenConnection(Utility.MaterialConnectionString))
                     {
@@ -293,13 +313,15 @@ namespace ERP
                                           + "','" + PackingListNo + "','" + internalcompanyname + "')"))
                                 {
                                     isentry = true;
-                                    invoiceRuleKg += Utility.SafeConvertToDouble(dataGridView1.Rows[i].Cells[BailWt.Index].Value);
                                 }
                             }
                         }
-                        // INVOICE-RULE: bale kg sit on Despatch board as Small Bags WIP until packing list is mapped.
+                        // INVOICE-RULE: the order's bag leaves Small Bag Godown and sits on Despatch. Small Bags WIP is not touched.
                         if (isentry)
-                            InvoiceRule_MoveWipToDespatch(comboCompanyName.Text, "Small Bag Godown", "Small Bags WIP", invoiceRuleKg);
+                        {
+                            foreach (KeyValuePair<string, double> bag in bagKg)
+                                InvoiceRule_MoveBagToDespatch(comboCompanyName.Text, "Small Bag Godown", bag.Key, bag.Value);
+                        }
                     }
                     if (isentry)
                     {
@@ -863,31 +885,40 @@ namespace ERP
 
         }
 
-        // INVOICE-RULE: minus WIP kg from Small Bag Godown, plus same WIP kg on Despatch Godown.
-        private void InvoiceRule_MoveWipToDespatch(string company, string fromGodown, string wipItemName, double kg)
+        private string InvoiceRule_BagItemCode(string marketingOrdNo)
         {
-            if (kg == 0 || company == null || company.Trim() == "")
-                return;
             string itemCode = "";
-            Database.myreader = Database.GetExecuteReaderCommand("select top 1 isnull(ItemCode,'') as itemcode from item with(nolock) where todate is null and CompanyName='"
-                + company + "' and itemname='" + wipItemName + "' order by fromdate desc ");
-            if (Database.myreader.Read())
-                itemCode = Database.myreader[0].ToString();
-            Database.myreader.Close();
-            if (itemCode == null || itemCode.Trim() == "")
+            if (marketingOrdNo == null || marketingOrdNo.Trim() == "" || marketingOrdNo == "0")
+                return "";
+            if (Database.OpenConnection(Utility.DespacthConnectionString))
+            {
+                Database.myreader = Database.GetExecuteReaderCommand("select top 1 isnull(itemcode,'') from MarketingInvItem with(nolock) where ItemNO = '"
+                    + marketingOrdNo.Replace("'", "''") + "'");
+                if (Database.myreader.Read())
+                    itemCode = Convert.ToString(Database.myreader[0]);
+                Database.myreader.Close();
+                Database.Closeconnection();
+            }
+            return itemCode == null ? "" : itemCode.Trim();
+        }
+
+        // INVOICE-RULE: minus the order's bag from the bag godown, plus that same bag on Despatch. WIP is not touched.
+        private void InvoiceRule_MoveBagToDespatch(string company, string fromGodown, string bagItemCode, double kg)
+        {
+            if (kg == 0 || company == null || company.Trim() == "" || bagItemCode == null || bagItemCode.Trim() == "")
                 return;
             Database.GetExecuteNonQueryCommand("Update Warehouse set stkinHand=case when Round(stkinHand - " + kg + ",2)<0 then 0 else Round(stkinHand - " + kg + ",2) end where CompanyName='"
-                + company + "' and WarehouseName='" + fromGodown + "' and ItemCode='" + itemCode + "'");
+                + company + "' and WarehouseName='" + fromGodown + "' and ItemCode='" + bagItemCode + "'");
             int exists = Convert.ToInt32(Database.GetExecuteNonQueryCommand_retrun("Select count(*) from Warehouse where itemcode='"
-                + itemCode + "' and companyname='" + company + "' and warehousename='Despatch Godown'"));
+                + bagItemCode + "' and companyname='" + company + "' and warehousename='Despatch Godown'"));
             if (exists == 0)
             {
                 Database.GetExecuteNonQueryCommand("Insert into warehouse (ItemCode,ItemName,GroupName,Deptt,Minlevel,Maxlevel,ReOrder,Unit,StkInHand,TypeVendor,NameVendor,EmailVendor,QtyOrder,MnthlyConsum,Rate,CompanyName,LoginName,Dummy1,OpeningStock,SubGroupName,WareHouseName) "
                     + "select ItemCode,ItemName,GroupName,Deptt,Minlevel,Maxlevel,ReOrder,Unit,0 StkInHand,TypeVendor,NameVendor,EmailVendor,QtyOrder,MnthlyConsum,Rate,CompanyName,LoginName,Dummy1,OpeningStock,SubGroupName,'Despatch Godown' from item where itemcode='"
-                    + itemCode + "' and companyname='" + company + "'");
+                    + bagItemCode + "' and companyname='" + company + "'");
             }
             Database.GetExecuteNonQueryCommand("Update Warehouse set stkinHand=Round(stkinHand + " + kg + ",2) where CompanyName='"
-                + company + "' and WarehouseName='Despatch Godown' and ItemCode='" + itemCode + "'");
+                + company + "' and WarehouseName='Despatch Godown' and ItemCode='" + bagItemCode + "'");
         }
     }
 }
