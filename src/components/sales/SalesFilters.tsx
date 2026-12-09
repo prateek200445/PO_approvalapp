@@ -331,29 +331,31 @@ export function SalesFilters({
         className="card-3d rounded-2xl p-3 sm:p-4"
         aria-label="Inventory filters"
       >
-        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
-          <div className="min-w-0 flex-1 sm:min-w-[16rem]">{companyPicker}</div>
-          <div className="min-w-0 space-y-1.5 sm:w-44">
-            <Label htmlFor="inventory-as-on">As of (display)</Label>
-            <Input
-              id="inventory-as-on"
-              type="date"
-              value={filters.dateTo}
-              max={localIsoDate()}
-              onChange={(e) => onChange({ dateTo: e.target.value })}
-              className="h-11 bg-background text-sm"
-            />
+        <div className="flex flex-col gap-3">
+          <div className="min-w-0">{companyPicker}</div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,11rem)_auto] sm:items-end">
+            <div className="min-w-0 space-y-1.5">
+              <Label htmlFor="inventory-as-on">As of (display)</Label>
+              <Input
+                id="inventory-as-on"
+                type="date"
+                value={filters.dateTo}
+                max={localIsoDate()}
+                onChange={(e) => onChange({ dateTo: e.target.value })}
+                className="h-11 bg-background text-sm"
+              />
+            </div>
+            <Button
+              type="button"
+              onClick={onRefresh}
+              disabled={isRefreshing}
+              className="h-11 w-full touch-manipulation sm:w-auto"
+              aria-label="Refresh inventory"
+            >
+              <RefreshCw className={cn("h-4 w-4", isRefreshing && "animate-spin")} />
+              Refresh
+            </Button>
           </div>
-          <Button
-            type="button"
-            onClick={onRefresh}
-            disabled={isRefreshing}
-            className="h-11 w-full touch-manipulation sm:w-auto"
-            aria-label="Refresh inventory"
-          >
-            <RefreshCw className={cn("h-4 w-4", isRefreshing && "animate-spin")} />
-            Refresh
-          </Button>
         </div>
       </section>
     );

@@ -60,14 +60,13 @@ function CompanyInventoryPage() {
   const isRefreshing = inventoryQuery.isFetching;
 
   return (
-    <div className="space-y-5 pb-2 sm:space-y-6 md:space-y-7">
-      <div className="card-3d rounded-2xl p-4 sm:p-5">
-        <h1 className="text-xl font-semibold tracking-tight sm:text-2xl md:text-3xl">
+    <div className="mx-auto w-full max-w-6xl space-y-4 pb-6 sm:space-y-6 md:space-y-7">
+      <div className="card-3d rounded-2xl p-3.5 sm:p-5">
+        <h1 className="text-lg font-semibold tracking-tight sm:text-2xl md:text-3xl">
           Company Inventory
         </h1>
-        <p className="mt-1 text-xs text-muted-foreground sm:text-sm">
-          Live WareHouse ∪ Item stock (Deptt RM/SF/FG). Tick one or more companies; Excel
-          download available.
+        <p className="mt-1 text-xs leading-relaxed text-muted-foreground sm:text-sm">
+          Live warehouse stock (RM / SF / FG). Pick companies below — Excel download on the report.
         </p>
       </div>
 
