@@ -13,15 +13,18 @@ public class POController : ControllerBase
 private readonly DatabaseService _database;
 private readonly EmailService _emailService;
 private readonly PoApprovalService _poApproval;
+private readonly IndentApprovalService _indentApproval;
 
 public POController(
     DatabaseService database,
     EmailService emailService,
-    PoApprovalService poApproval)
+    PoApprovalService poApproval,
+    IndentApprovalService indentApproval)
 {
     _database = database;
     _emailService = emailService;
     _poApproval = poApproval;
+    _indentApproval = indentApproval;
 }
 
 [HttpGet("pending/{username}")]
@@ -136,6 +139,9 @@ public async Task<IActionResult> GetDetails(
             v.deliverydate,
             v.Currency,
             p.TotalAmount,
+            NULLIF(LTRIM(RTRIM(CONVERT(nvarchar(100), v.CompanyName))), N'') AS CompanyName,
+            NULLIF(LTRIM(RTRIM(CONVERT(nvarchar(50), item.Unit))), N'') AS Unit,
+            CAST(ISNULL(item.StkInHand, ISNULL(ii.Stock, 0)) AS decimal(18, 4)) AS Stock,
             COALESCE(
                 NULLIF(LTRIM(RTRIM(CONVERT(nvarchar(100), v.RefNo))), N''),
                 NULLIF(LTRIM(RTRIM(CONVERT(nvarchar(100), v.StoreCode))), N''),
@@ -150,6 +156,11 @@ public async Task<IActionResult> GetDetails(
           FROM Vw_PurchaseOrder v
           LEFT JOIN PurchasePayment p
             ON v.PurchaseCode = p.PurchaseCode
+          LEFT JOIN Item item WITH (NOLOCK)
+            ON item.ItemCode = v.ItemCode
+           AND item.CompanyName = v.CompanyName
+          LEFT JOIN ItemInfo ii WITH (NOLOCK)
+            ON ii.Code = v.SubCode
           OUTER APPLY (
             SELECT TOP 1 fq.StoreCode
             FROM FinalQuotation fq WITH (NOLOCK)
@@ -384,6 +395,13 @@ public async Task<IActionResult> GetWorkflow([FromQuery] string poNo)
           ORDER BY TransId",
         new { poNo });
 
+    return Ok(data);
+}
+
+[HttpPost("group-stock")]
+public async Task<IActionResult> GroupStock([FromBody] IndentGroupStockRequest request)
+{
+    var data = await _indentApproval.GetGroupStockAsync(request?.Items ?? new List<IndentStockLine>());
     return Ok(data);
 }
 

@@ -21,6 +21,22 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+
+type GroupStockRow = {
+  itemCode: string;
+  itemName?: string | null;
+  unit?: string | null;
+  stocks: Record<string, number>;
+  total: number;
+};
 
 export const Route = createFileRoute("/_app/po/$poNo")({
   head: ({ params }) => ({ meta: [{ title: `${params.poNo} — PO Details` }] }),
@@ -42,6 +58,9 @@ function PODetails() {
   const [isRejecting, setIsRejecting] = useState(false);
   const [selectedQuoteItemKey, setSelectedQuoteItemKey] = useState<string>("");
   const [selectedSummaryLine, setSelectedSummaryLine] = useState<string>("0");
+  const [stockOpen, setStockOpen] = useState(false);
+  const [stockCompanies, setStockCompanies] = useState<string[]>([]);
+  const [stockRows, setStockRows] = useState<GroupStockRow[]>([]);
 
   // PDF.js Inline Viewer State
   const [pdfDoc, setPdfDoc] = useState<any>(null);
@@ -121,6 +140,9 @@ function PODetails() {
     setConfirm(null);
     setSelectedQuoteItemKey("");
     setSelectedSummaryLine("0");
+    setStockOpen(false);
+    setStockCompanies([]);
+    setStockRows([]);
   }, [poNo]);
 
   // Transform data to match original format
@@ -305,8 +327,52 @@ function PODetails() {
   }
 
   async function handleApprove() {
-    if (isApproving) return; // Prevent double-click
-    
+    if (isApproving) return;
+
+    const lines = Array.isArray(po) ? po : [];
+    const stockItems = lines
+      .map((item: any) => ({
+        itemCode: String(item.ItemCode ?? item.itemCode ?? "").trim(),
+        itemName: String(item.ItemDesc ?? item.itemDesc ?? "").trim() || null,
+        unit: String(item.Unit ?? item.unit ?? "").trim() || null,
+      }))
+      .filter((item: { itemCode: string }) => item.itemCode.length > 0);
+
+    // Deduplicate by item code (same as indent / ERP popup).
+    const uniqueItems = Array.from(
+      new Map(stockItems.map((item: { itemCode: string }) => [item.itemCode.toLowerCase(), item])).values(),
+    );
+
+    if (uniqueItems.length === 0) {
+      await submitApprove();
+      return;
+    }
+
+    setIsApproving(true);
+    try {
+      const response = await fetch(getApiUrl("/api/PO/group-stock"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ items: uniqueItems }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(result?.message || "Could not load group company stock");
+      }
+      setStockCompanies(Array.isArray(result.companies) ? result.companies : []);
+      setStockRows(Array.isArray(result.items) ? result.items : []);
+      setStockOpen(true);
+    } catch (err) {
+      console.error(err);
+      toast.error(err instanceof Error ? err.message : "Could not load group company stock");
+    } finally {
+      setIsApproving(false);
+    }
+  }
+
+  async function submitApprove() {
+    if (isApproving) return;
+
     setIsApproving(true);
     try {
       const transId = approval?.TransId ?? approval?.Transid;
@@ -314,7 +380,7 @@ function PODetails() {
         toast.error("Approval transaction ID not found");
         return;
       }
-      
+
       const response = await fetch(
         getApiUrl(`/api/PO/approve/${transId}`),
         {
@@ -327,11 +393,12 @@ function PODetails() {
           }),
         }
       );
-      
+
       if (!response.ok) {
         throw new Error("Failed to approve PO");
       }
-      
+
+      setStockOpen(false);
       toast.success("PO approved successfully");
 
       const nextPoNo = resolveNextAfterApproval(poNo, queryClient, {
@@ -624,6 +691,8 @@ function PODetails() {
                         <div className="text-xs text-muted-foreground">
                           Qty {summaryItem.Qty}
                           <span className="mx-1.5 text-border">·</span>
+                          Stock {formatQty(summaryItem.Stock ?? summaryItem.stock)}
+                          <span className="mx-1.5 text-border">·</span>
                           Rate {formatMoneyAmount(summaryItem.Rate)} {curLabel}
                         </div>
                         <div className="flex items-baseline justify-between gap-3 pt-0.5">
@@ -656,6 +725,7 @@ function PODetails() {
                   <tr>
                     <th className="px-3 py-2 font-medium">Item</th>
                     <th className="px-3 py-2 text-right font-medium">Qty</th>
+                    <th className="px-3 py-2 text-right font-medium">Stock</th>
                     <th className="px-3 py-2 text-right font-medium">Rate({curLabel})</th>
                     <th className="px-3 py-2 text-right font-medium">Amount({curLabel})</th>
                   </tr>
@@ -672,6 +742,9 @@ function PODetails() {
                         <div>{item.ItemDesc}</div>
                       </td>
                       <td className="px-3 py-2 text-right">{item.Qty}</td>
+                      <td className="px-3 py-2 text-right tabular-nums">
+                        {formatQty(item.Stock ?? item.stock)}
+                      </td>
                       <td className="px-3 py-2 text-right">
                         {formatMoneyAmount(item.Rate)}
                       </td>
@@ -683,7 +756,7 @@ function PODetails() {
                 </tbody>
                 <tfoot className="bg-secondary/30">
                   <tr>
-                    <td colSpan={3} className="px-3 py-2 text-right text-xs font-medium uppercase text-muted-foreground">Total</td>
+                    <td colSpan={4} className="px-3 py-2 text-right text-xs font-medium uppercase text-muted-foreground">Total</td>
                     <td className="px-3 py-2 text-right font-semibold tabular-nums">
                       {formatMoneyAmount(grandTotal)}
                     </td>
@@ -1014,8 +1087,74 @@ function PODetails() {
           </div>
         </div>
       )}
+
+      <Dialog open={stockOpen} onOpenChange={(open) => { if (!isApproving) setStockOpen(open); }}>
+        <DialogContent className="flex max-h-[90vh] w-[95vw] max-w-6xl flex-col overflow-hidden">
+          <DialogHeader>
+            <DialogTitle>Group Company Stock - Confirm PO Approval</DialogTitle>
+            <DialogDescription>
+              Review the current stock of the PO items across group companies. Do you want to continue approving this Purchase Order?
+            </DialogDescription>
+          </DialogHeader>
+          <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-border">
+            <table className="w-full min-w-[980px] text-sm">
+              <thead className="sticky top-0 bg-secondary/80 text-left text-xs uppercase tracking-wide text-muted-foreground">
+                <tr>
+                  <th className="px-3 py-2">Item</th>
+                  <th className="px-3 py-2">Name</th>
+                  <th className="px-3 py-2">Unit</th>
+                  {stockCompanies.map((company) => (
+                    <th key={company} className="px-3 py-2 text-right">{company}</th>
+                  ))}
+                  <th className="px-3 py-2 text-right">Total</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {stockRows.map((row) => (
+                  <tr key={row.itemCode}>
+                    <td className="px-3 py-2 whitespace-nowrap">{row.itemCode}</td>
+                    <td className="px-3 py-2">{row.itemName || "—"}</td>
+                    <td className="px-3 py-2">{row.unit || "—"}</td>
+                    {stockCompanies.map((company) => (
+                      <td key={company} className="px-3 py-2 text-right tabular-nums">
+                        {formatQty(row.stocks?.[company] ?? 0)}
+                      </td>
+                    ))}
+                    <td className="px-3 py-2 text-right font-semibold tabular-nums">{formatQty(row.total)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <DialogFooter>
+            <button
+              type="button"
+              disabled={isApproving}
+              onClick={() => setStockOpen(false)}
+              className="rounded-lg border border-input px-4 py-2 text-sm font-medium"
+            >
+              No - Cancel
+            </button>
+            <button
+              type="button"
+              disabled={isApproving}
+              onClick={() => void submitApprove()}
+              className="rounded-lg bg-green-600 px-4 py-2 text-sm font-medium text-white hover:bg-green-700 disabled:opacity-50"
+            >
+              {isApproving ? "Approving…" : "Yes - Continue Approval"}
+            </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
+}
+
+function formatQty(value: unknown) {
+  if (value == null || value === "") return "—";
+  const number = Number(value);
+  if (!Number.isFinite(number)) return String(value);
+  return number.toLocaleString("en-IN", { maximumFractionDigits: 2 });
 }
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
