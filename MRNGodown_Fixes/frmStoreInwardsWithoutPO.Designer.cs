@@ -1837,12 +1837,13 @@ namespace ERP
             // 
             // labelMRNGodown
             // 
-            this.labelMRNGodown.AutoSize = true;
-            this.labelMRNGodown.BackColor = System.Drawing.Color.WhiteSmoke;
+            this.labelMRNGodown.AutoSize = false;
+            this.labelMRNGodown.BackColor = System.Drawing.Color.Transparent;
             this.labelMRNGodown.Font = new System.Drawing.Font("Microsoft Sans Serif", 8.25F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
-            this.labelMRNGodown.Location = new System.Drawing.Point(748, 30);
+            this.labelMRNGodown.Location = new System.Drawing.Point(748, 26);
             this.labelMRNGodown.Name = "labelMRNGodown";
-            this.labelMRNGodown.Size = new System.Drawing.Size(52, 13);
+            this.labelMRNGodown.Size = new System.Drawing.Size(76, 21);
+            this.labelMRNGodown.TextAlign = System.Drawing.ContentAlignment.MiddleLeft;
             this.labelMRNGodown.TabIndex = 500;
             this.labelMRNGodown.Text = "Godown";
             // 
@@ -1850,9 +1851,9 @@ namespace ERP
             // 
             this.comboMRNGodown.DropDownStyle = System.Windows.Forms.ComboBoxStyle.DropDownList;
             this.comboMRNGodown.FormattingEnabled = true;
-            this.comboMRNGodown.Location = new System.Drawing.Point(810, 26);
+            this.comboMRNGodown.Location = new System.Drawing.Point(830, 26);
             this.comboMRNGodown.Name = "comboMRNGodown";
-            this.comboMRNGodown.Size = new System.Drawing.Size(240, 21);
+            this.comboMRNGodown.Size = new System.Drawing.Size(228, 21);
             this.comboMRNGodown.TabIndex = 501;
             this.Controls.Add(this.comboMRNGodown); // MRN-GODOWN
             this.Controls.Add(this.labelMRNGodown); // MRN-GODOWN

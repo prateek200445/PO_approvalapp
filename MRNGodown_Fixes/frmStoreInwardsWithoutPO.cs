@@ -2030,10 +2030,20 @@ namespace ERP
             List<MrnRollMaterial.Line> list = new List<MrnRollMaterial.Line>();
             for (int i = 0; i < dataGrid1.VisibleRowCount; i++)
             {
-                string code = Convert.ToString(dataGrid1[i, 0]).Trim();
+                string code;
+                string qty;
+                try
+                {
+                    code = Convert.ToString(dataGrid1[i, 0]).Trim();
+                    qty = Convert.ToString(dataGrid1[i, 5]);
+                }
+                catch (IndexOutOfRangeException)
+                {
+                    break;
+                }
                 if (code.Length == 0)
                     continue;
-                list.Add(new MrnRollMaterial.Line(code, Utility.SafeConvertToDouble(Convert.ToString(dataGrid1[i, 5]))));
+                list.Add(new MrnRollMaterial.Line(code, Utility.SafeConvertToDouble(qty)));
             }
             return list;
         }
